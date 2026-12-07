@@ -214,7 +214,9 @@ def available_providers(cfg) -> list:
 
 def _font(size: int):
     from PIL import ImageFont
-    for name in ("arialbd.ttf", "seguisb.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "arial.ttf"):
+    for name in ("arialbd.ttf", "seguisb.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf",
+                 "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                 "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", "arial.ttf"):
         try:
             return ImageFont.truetype(name, size)
         except OSError:
@@ -256,8 +258,81 @@ def ai_label_xmp(site: str = "systemupdate.in") -> bytes:
         '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode("utf-8")
 
 
-def add_badge(path: str, text: str = "systemupdate.in"):
-    """White 'systemupdate.in' on a dark rounded pill, bottom-right, plus the IPTC AI-generated label."""
+CARD_COLORS = {"windows": (12, 62, 128), "apple": (44, 44, 52), "iphone": (44, 44, 52), "mac": (44, 44, 52),
+               "android": (14, 92, 62), "browser": (88, 44, 140), "security": (128, 20, 36),
+               "general": (30, 41, 59)}
+
+
+def _card_label(title: str, platform: str, article_type: str) -> tuple:
+    t = title.lower()
+    for words, name, key in ((("iphone", "ios", "ipad"), "IPHONE", "apple"), (("macos", "macbook", " mac "), "MAC", "mac"),
+                             (("android", "pixel", "galaxy", "play store"), "ANDROID", "android"),
+                             (("chrome",), "CHROME", "browser"), (("edge",), "EDGE", "browser"),
+                             (("firefox",), "FIREFOX", "browser"), (("outlook", "teams", "onedrive", "office", "excel"),
+                                                                    "MICROSOFT 365", "windows"),
+                             (("windows", "kb5", "bsod"), "WINDOWS", "windows"),
+                             (("cve-", "vulnerab", "exploit", "breach", "malware", "patch"), "SECURITY", "security")):
+        if any(w in f" {t} " for w in words):
+            label, key_ = name, key
+            break
+    else:
+        label, key_ = (platform or "tech").upper(), platform or "general"
+    kind = {"howto": "FIX GUIDE" if re.search(r"\bfix|error|not working|crash", t) else "HOW-TO",
+            "news": "NEWS", "explainer": "EXPLAINED", "guide": "GUIDE", "comparison": "COMPARED",
+            "roundup": "ROUNDUP"}.get(article_type, "GUIDE")
+    return f"{label}  ·  {kind}", CARD_COLORS.get(key_, CARD_COLORS["general"])
+
+
+def title_card(title: str, platform: str, article_type: str, out_path: str, size=(1600, 900)) -> str:
+    """Featured image made in Python: title on a dark platform-colour background, no AI and no
+    devices, so it can never show a product that doesn't exist. Used when no photo tool is available
+    (e.g. on GitHub's servers) or no generated photo passed the checks."""
+    from PIL import Image, ImageDraw
+    w, h = size
+    label, (r, g, b) = _card_label(title, platform, article_type)
+    im = Image.new("RGB", size)
+    d = ImageDraw.Draw(im)
+    for y in range(h):                                  # diagonal-feel vertical gradient
+        f = y / h
+        d.line([(0, y), (w, y)], fill=(int(r * (1 - f) * 0.9 + 8 * f), int(g * (1 - f) * 0.9 + 10 * f),
+                                       int(b * (1 - f) * 0.9 + 16 * f)))
+    accent = (min(255, r + 110), min(255, g + 110), min(255, b + 130))
+    for i, rad in enumerate((520, 380, 250)):           # soft rings, top-right
+        d.ellipse((w - 300 - rad, -180 - rad // 3, w - 300 + rad, -180 + rad * 5 // 3 - rad // 3),
+                  outline=(*accent, ), width=2 + i)
+    margin = 110
+    chip_font = _font(34)
+    cb = d.textbbox((0, 0), label, font=chip_font)
+    d.rounded_rectangle((margin, 120, margin + cb[2] - cb[0] + 48, 120 + cb[3] - cb[1] + 30), radius=26,
+                        fill=accent)
+    d.text((margin + 24 - cb[0], 135 - cb[1]), label, font=chip_font, fill=(10, 14, 22))
+    text = re.sub(r"\s+", " ", title).strip()
+    for fs in range(96, 50, -4):                        # biggest size that fits in 4 lines
+        font = _font(fs)
+        lines, cur = [], ""
+        for word in text.split():
+            trial = f"{cur} {word}".strip()
+            if d.textlength(trial, font=font) <= w - 2 * margin:
+                cur = trial
+            else:
+                lines.append(cur)
+                cur = word
+        lines.append(cur)
+        if len(lines) <= 4:
+            break
+    y = 250
+    for line in lines[:4]:
+        d.text((margin, y), line, font=font, fill=(255, 255, 255))
+        y += int(fs * 1.18)
+    d.rectangle((margin, h - 150, margin + 160, h - 142), fill=accent)
+    im.save(out_path, "JPEG", quality=90, optimize=True, progressive=True)
+    add_badge(out_path, ai=False)
+    return out_path
+
+
+def add_badge(path: str, text: str = "systemupdate.in", ai: bool = True):
+    """White 'systemupdate.in' on a dark rounded pill, bottom-right, plus (for AI images) the IPTC
+    AI-generated label."""
     from PIL import Image, ImageDraw
     with Image.open(path) as im:
         im = im.convert("RGBA")
@@ -272,7 +347,8 @@ def add_badge(path: str, text: str = "systemupdate.in"):
         d.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) // 2, fill=(10, 14, 22, 150))
         d.text((x0 + pad_x - box[0], y0 + pad_y - box[1]), text, font=font, fill=(255, 255, 255, 240))
         Image.alpha_composite(im, layer).convert("RGB").save(path, "JPEG", quality=88, optimize=True,
-                                                             progressive=True, xmp=ai_label_xmp(text))
+                                                             progressive=True,
+                                                             **({"xmp": ai_label_xmp(text)} if ai else {}))
     return path
 
 
@@ -347,9 +423,24 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
     if not cfg.images.get("enabled", True):
         return []
     providers = available_providers(cfg)
+
+    def card_only(why):
+        if not cfg.images.get("card_fallback", True):
+            logger.info(f"  Images skipped: {why}")
+            return []
+        out_dir = cfg.root / "images"
+        out_dir.mkdir(exist_ok=True)
+        path = str(out_dir / f"{slug[:40]}-card-{uuid.uuid4().hex[:6]}.jpg")
+        try:
+            title_card(title, platform, article_type, path)
+        except Exception as e:
+            logger.info(f"  Title card failed: {e}")
+            return []
+        logger.info(f"  Images: {why}; made a title card instead")
+        return [{"path": path, "role": "hero", "alt": title[:125], "provider": "card", "checks": "python"}]
+
     if not providers:
-        logger.info("  Images skipped: no image tool found (gflow-cli or Higgsfield).")
-        return []
+        return card_only("no photo tool on this machine (gflow-cli / Higgsfield)")
     count = max(1, min(3, count or int(cfg.images.get("per_article", 3))))
     plans = plan_prompts(llm, title=title, summary=summary, topic=topic, platform=platform,
                          article_type=article_type, count=count, rumor=rumor)
@@ -397,4 +488,6 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
             except OSError:
                 pass
     logger.info(f"  Images: {len(results)}/{len(plans)} passed checks")
+    if not any(r["role"] == "hero" for r in results):
+        results = card_only("no generated hero photo passed") + results
     return results

@@ -150,3 +150,15 @@ def test_us_focus_drops_non_us_stories():
     assert rule_reject("Jio users report network outage") == "non-us"
     assert rule_reject("Verizon outage hits iPhone users") is None
     assert rule_reject("Jio users report network outage", region="india") != "non-us"
+
+
+def test_title_card(tmp_path):
+    from PIL import Image
+    from sysupdate.publish import images
+    out = tmp_path / "card.jpg"
+    images.title_card("How to Fix Windows Update Error 0x8007000d", "windows", "howto", str(out))
+    im = Image.open(out)
+    assert im.size == (1600, 900)
+    assert b"trainedAlgorithmicMedia" not in (im.info.get("xmp") or b"")   # not AI, not labelled AI
+    assert not images.python_checks(str(out))                                # passes blank/blur checks
+    assert images._card_label("iPhone Wi-Fi Calling not working", "apple", "howto")[0].startswith("IPHONE")
