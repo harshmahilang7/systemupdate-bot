@@ -62,7 +62,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # GitHub's servers get Python from setup-python; the home PC (self-hosted) uses its own
+      # Python, which already has the packages (put first on PATH in C:\actions-runner\.env).
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.12"
 
@@ -128,15 +131,15 @@ jobs:
             runlog="$(ls -t logs/run-*.log 2>/dev/null | head -1)"
             if [ -n "$runlog" ]; then
               echo '```'
-              grep -E "=> (LIVE|DRAFT|SKIPPED|PREVIEW)|^\s+- |Topic discovery|FAQ convert|SEO fix" "$runlog" | tail -40
+              grep -E "=> (LIVE|DRAFT|SKIPPED|PREVIEW)|^\s+- |Topic discovery|FAQ convert|SEO fix" "$runlog" | tail -40 || true
               echo '```'
             fi
             latest="$(ls -t reports/*.md 2>/dev/null | head -1)"
-            [ -n "$latest" ] && { echo; echo "### $(basename "$latest")"; head -60 "$latest"; }
+            if [ -n "$latest" ]; then echo; echo "### $(basename "$latest")"; head -60 "$latest"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save history
-        if: always() && steps.pick.outputs.extra == ''
+        if: always() && steps.pick.outcome == 'success' && steps.pick.outputs.extra == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
