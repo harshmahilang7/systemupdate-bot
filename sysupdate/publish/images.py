@@ -1,0 +1,400 @@
+"""Article images: planned from the article, generated, cleaned, checked, then branded.
+
+1. Plan   - the model writes one prompt per image role from the article (hero, concept, context).
+            sanitize() then removes brand and model names: an image model asked for an
+            "iPhone 18 Pro" invents a phone that does not exist, which readers notice. Images show
+            generic devices and concepts instead; the article text names the product.
+2. Make   - Google Flow through gflow-cli (Nano Banana 2, no credits, daily quota) by default,
+            Higgsfield CLI as a fallback. Set images.provider in settings.json.
+3. Clean  - a thin strip is cropped from the right and bottom edge (where generators put their
+            visible mark), the image is cut to 16:9 and saved at 1600x900 as a fresh JPEG.
+4. Check  - Python: size, not blank, not blurry, not a near-copy of another image.
+            Groq vision model: no readable text, logos, watermarks, branded or invented products,
+            deformed hands/devices, and it matches the prompt. A failed image is regenerated once
+            with a stricter prompt; if it fails again it is not used.
+5. Brand  - "systemupdate.in" badge in the bottom-right corner.
+
+If no image passes, the pipeline keeps the article as a draft (images.require_for_live).
+"""
+
+import io
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+
+import requests
+
+from .. import log
+
+STYLE = ("Photorealistic editorial photograph for a technology news site, natural light, sharp focus, "
+         "clean modern setting, one single 16:9 wide frame (not a collage, grid, split screen or "
+         "multiple panels). Absolutely no text, no letters, no numbers, "
+         "no logos, no brand marks, no watermarks, no readable screens or app interfaces.")
+STRICT = (" Keep any screen dark or showing only soft abstract color. Plain unbranded devices. "
+          "Simple composition with one clear subject.")
+
+SCENES = {
+    "windows": "a modern unbranded laptop on a wooden desk", "android": "a modern unbranded smartphone held in a hand",
+    "apple": "a modern unbranded smartphone and a thin aluminium laptop on a clean desk",
+    "mac": "a thin aluminium laptop on a clean desk",
+    "security": "a laptop in a dim room with soft blue light and a subtle padlock shape in the reflections",
+    "browser": "a laptop with an abstract glowing screen", "linux": "a developer workstation with soft monitor glow",
+    "office": "a laptop in a bright office", "hardware": "computer components on a workbench",
+    "general": "a laptop and a smartphone on a desk",
+}
+ROLES = [
+    ("hero", "Hero image for a news article about {topic}. Show {scene}, mood: {mood}."),
+    ("concept", "Conceptual image about {topic}: a realistic visual metaphor (light trails, layered glass, "
+                "gears or a shield), in the style of {scene}."),
+    ("context", "Realistic scene of a person using {scene} to deal with {topic}; face not visible, "
+                "focus on hands and device."),
+]
+MOODS = {"howto": "calm problem-solving", "news": "timely and informative", "explainer": "clear and curious",
+         "comparison": "balanced, two devices side by side", "roundup": "organized and bright",
+         "guide": "comprehensive and trustworthy"}
+
+# Brand and product names that make image models invent products, logos or fake UI.
+GENERIC = [
+    (r"\b(?:apple\s+)?iphone(?:\s+\d+[a-z]?)?(?:\s+(?:pro|max|plus|mini|air|ultra|e))*\b", "a modern smartphone"),
+    (r"\b(?:samsung\s+)?galaxy(?:\s+[a-z]?\d+[a-z]?)?(?:\s+(?:ultra|plus|fe|edge|fold\d*|flip\d*))*\b",
+     "a modern smartphone"),
+    (r"\b(?:google\s+)?pixel(?:\s+\d+[a-z]?)?(?:\s+(?:pro|xl|fold|a))*\b", "a modern smartphone"),
+    (r"\b(?:apple\s+)?ipad(?:\s+(?:pro|air|mini))?\b", "a tablet"),
+    (r"\b(?:apple\s+)?(?:macbook(?:\s+(?:pro|air))?|imac|mac mini|mac studio)\b", "a thin aluminium laptop"),
+    (r"\b(?:microsoft\s+)?surface(?:\s+(?:pro|laptop|go))?(?:\s+\d+)?\b", "a laptop"),
+    (r"\b(?:apple watch|galaxy watch|pixel watch|airpods|galaxy buds)(?:\s+(?:pro|ultra|series\s+\d+|\d+))*\b",
+     "a small wearable device"),
+    (r"\b(?:xbox|playstation|ps5|nintendo switch|steam deck|rog ally)\b", "a game controller"),
+    (r"\b(?:rtx|gtx|radeon)\s*\d*\b", "a graphics card"),
+    (r"\b(?:windows|macos|ios|ipados|android|one ui|chromeos|linux|ubuntu)(?:\s+\d+(?:\.\d+)?)?\b", ""),
+    (r"\b(?:apple|samsung|google|microsoft|nvidia|intel|amd|meta|openai|cisco|1password|mozilla|"
+     r"firefox|chrome|microsoft edge|whatsapp|youtube|gmail|outlook|microsoft teams|onedrive|copilot|siri|"
+     r"gemini)\b", ""),
+    (r"\b(?:kb\d{5,8}|cve-\d{4}-\d{3,7}|0x[0-9a-f]{6,8})\b", ""),
+    (r"\blogos?\b", ""), (r"\b(?:screenshot|interface|ui|app screen|text|caption|headline|title)s?\b", ""),
+]
+
+PLAN_SYSTEM = """You plan the images for one article on a tech news site. Return JSON:
+{"images": [{"role": "hero|concept|context", "prompt": "...", "alt": "..."}]}
+Prompt rules (an image model will draw exactly what you write):
+- Describe a realistic photo: subject, setting, light, camera angle. 25-60 words.
+- NEVER name a brand, product, model, app, operating system or company. Say "a modern smartphone",
+  "a thin laptop", "a graphics card", "a server rack". Image models invent fake products when given
+  names, and readers spot them.
+- Never ask for screens with readable content, text, logos, charts or UI. Screens are dark or glow softly.
+- No faces; hands are fine. No famous people. No weapons or gore.
+- hero: the main subject of the story. concept: a visual metaphor for the topic. context: a person
+  dealing with the situation in daily life.
+Alt rules: describe what the image shows in plain words (8-16 words), and connect it to the topic
+(e.g. "Hands holding a smartphone while a software update installs"). Alt text MAY name the product
+from the article title when the image plausibly illustrates it."""
+
+
+def sanitize(prompt: str) -> str:
+    """Replace brand/product names with generic words and drop words that invite text or logos."""
+    p = " " + (prompt or "") + " "
+    for pat, rep in GENERIC:
+        p = re.sub(pat, rep, p, flags=re.I)
+    p = re.sub(r"\b(a [a-z ]{3,30}?)(?:\s+(?:and|next to|beside)\s+\1)+\b", r"\1", p)
+    p = re.sub(r"\b(\w+)\s+\1\b", r"\1", p)                     # "update update"
+    p = re.sub(r"\b(a|an|the)\s+(a|an)\s+", r"\2 ", p, flags=re.I)
+    p = re.sub(r"\s+([,.;:])", r"\1", p)
+    p = re.sub(r"\s{2,}", " ", p).strip(" ,.;")
+    p = re.sub(r"(?:\s+(?:with|and|of|the|a|an|showing|on))+$", "", p, flags=re.I)
+    return p
+
+
+def plan_prompts(llm, *, title, summary, topic, platform, article_type, count, rumor=False) -> list:
+    """[{role, prompt, alt}] - model-planned when possible, template otherwise. Prompts are sanitized."""
+    scene = SCENES.get(platform, SCENES["general"])
+    plans = []
+    if llm is not None:
+        try:
+            data = llm.json(PLAN_SYSTEM, f"ARTICLE TITLE: {title}\nTOPIC: {topic}\nPLATFORM: {platform}\n"
+                                         f"{'THIS STORY IS AN UNCONFIRMED RUMOR: show no specific device.' if rumor else ''}\n"
+                                         f"SUMMARY: {summary[:1200]}\nIMAGES NEEDED: {count} "
+                                         f"(roles in order: {', '.join(r for r, _ in ROLES[:count])})",
+                            max_tokens=900, temperature=0.5)
+            for item in data.get("images", [])[:count]:
+                if item.get("prompt") and item.get("role") in {r for r, _ in ROLES}:
+                    plans.append({"role": item["role"], "prompt": item["prompt"],
+                                  "alt": re.sub(r"\s+", " ", item.get("alt") or "").strip()[:125]})
+        except Exception as e:
+            log.get().info(f"    Image planning fell back to templates ({str(e)[:80]})")
+    have = {p["role"] for p in plans}
+    for role, tmpl in ROLES[:count]:
+        if role not in have:
+            plans.append({"role": role, "prompt": tmpl.format(topic=topic, scene=scene,
+                                                              mood=MOODS.get(article_type, "clear")),
+                          "alt": f"{title}" if role == "hero" else f"Illustration for {topic}"})
+    order = [r for r, _ in ROLES]
+    plans.sort(key=lambda p: order.index(p["role"]))
+    for p in plans:
+        p["prompt"] = sanitize(p["prompt"]) + " " + STYLE
+        if not p["alt"]:
+            p["alt"] = title if p["role"] == "hero" else f"Illustration for {topic}"
+    return plans[:count]
+
+
+# ---------------------------------------------------------------------------- providers
+
+def gflow_path(cfg) -> str:
+    candidates = [cfg.gflow_cmd, shutil.which("gflow"), shutil.which("gflow.exe"),
+                  str(Path.home() / ".local" / "bin" / "gflow.exe"), str(Path.home() / ".local" / "bin" / "gflow")]
+    return next((c for c in candidates if c and Path(c).exists()), "")
+
+
+def higgsfield_path() -> str:
+    return os.getenv("HIGGSFIELD_CMD") or shutil.which("higgsfield") or shutil.which("higgsfield.cmd") or ""
+
+
+def _gflow(cfg, prompt: str, raw_path: str):
+    cmd = gflow_path(cfg)
+    if not cmd:
+        return None, "gflow-cli not found (install: uv tool install gflow-cli)"
+    args = [cmd, "image", "t2i", prompt, "--aspect", "16:9", "--model", cfg.images.get("gflow_model", "nano2"),
+            "--count", "1", "--out-file", raw_path, "--json"]
+    if cfg.gflow_profile:
+        args += ["--profile", cfg.gflow_profile]
+    env = {**os.environ, "GFLOW_CLI_EXIT_CODES": "2", "PYTHONIOENCODING": "utf-8"}
+    try:
+        res = subprocess.run(args, capture_output=True, text=True, timeout=600, env=env,
+                             encoding="utf-8", errors="replace")
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return None, f"gflow: {e}"
+    if res.returncode == 3:
+        return None, "gflow: not signed in to Google Flow (run: gflow auth login)"
+    if res.returncode != 0 or not Path(raw_path).exists():
+        tail = (res.stderr or res.stdout or "").strip().splitlines()[-1:] or [""]
+        return None, f"gflow exit {res.returncode}: {tail[0][:200]}"
+    return raw_path, None
+
+
+def _higgsfield(cfg, prompt: str, raw_path: str):
+    cli = higgsfield_path()
+    if not cli:
+        return None, "Higgsfield CLI not found"
+    try:
+        res = subprocess.run([cli, "generate", "create", "gpt_image_2", "--prompt", prompt, "--aspect_ratio", "16:9",
+                              "--resolution", "1k", "--quality", cfg.images.get("quality", "low"), "--wait"],
+                             capture_output=True, text=True, timeout=420)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return None, str(e)
+    if res.returncode != 0:
+        return None, (res.stderr or res.stdout).strip()[:200]
+    m = re.search(r"https?://\S+?\.(?:png|jpe?g|webp)", res.stdout, re.I) or \
+        re.search(r"https?://\S*(?:higgsfield|cloudfront)\S*", res.stdout, re.I)
+    if not m:
+        return None, "no image URL in CLI output"
+    try:
+        Path(raw_path).write_bytes(requests.get(m.group(0).rstrip(").,\"'"), timeout=60).content)
+        return raw_path, None
+    except Exception as e:
+        return None, str(e)
+
+
+PROVIDERS = {"gflow": _gflow, "higgsfield": _higgsfield}
+
+
+def available_providers(cfg) -> list:
+    order = [cfg.images.get("provider", "gflow")] + [p for p in cfg.images.get("fallback", ["higgsfield"])]
+    out = []
+    for p in dict.fromkeys(order):
+        if p == "gflow" and gflow_path(cfg):
+            out.append(p)
+        elif p == "higgsfield" and higgsfield_path():
+            out.append(p)
+    return out
+
+
+# ---------------------------------------------------------------------------- clean, check, brand
+
+def _font(size: int):
+    from PIL import ImageFont
+    for name in ("arialbd.ttf", "seguisb.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "arial.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def clean_image(raw_path: str, out_path: str, crop: float = 0.13, size=(1600, 900)):
+    """Crop the generator's corner mark away, cut to 16:9, resize, save as a fresh JPEG (no metadata)."""
+    from PIL import Image
+    with Image.open(raw_path) as im:
+        im = im.convert("RGB")
+        w, h = im.size
+        im = im.crop((0, 0, int(w * (1 - crop)), int(h * (1 - crop))))   # right and bottom strip
+        w, h = im.size
+        target = size[0] / size[1]
+        if w / h > target:
+            nw = int(h * target)
+            im = im.crop(((w - nw) // 2, 0, (w - nw) // 2 + nw, h))
+        else:
+            nh = int(w / target)
+            im = im.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
+        im = im.resize(size, Image.LANCZOS)
+        im.save(out_path, "JPEG", quality=88, optimize=True, progressive=True)
+    return out_path
+
+
+def ai_label_xmp(site: str = "systemupdate.in") -> bytes:
+    """IPTC DigitalSourceType = trainedAlgorithmicMedia: the standard 'made by AI' label Google reads
+    (it can show 'AI-generated' in image results). Honest labelling, idea from claude-seo's iptc_ai_label."""
+    return (
+        '<?xpacket begin="﻿" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about="" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/" '
+        'xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia" '
+        f'photoshop:Credit="AI-generated illustration for {site}">'
+        f'<dc:rights><rdf:Alt><rdf:li xml:lang="x-default">{site}</rdf:li></rdf:Alt></dc:rights>'
+        '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>').encode("utf-8")
+
+
+def add_badge(path: str, text: str = "systemupdate.in"):
+    """White 'systemupdate.in' on a dark rounded pill, bottom-right, plus the IPTC AI-generated label."""
+    from PIL import Image, ImageDraw
+    with Image.open(path) as im:
+        im = im.convert("RGBA")
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        font = _font(max(18, im.width // 46))
+        box = d.textbbox((0, 0), text, font=font)
+        tw, th = box[2] - box[0], box[3] - box[1]
+        pad_x, pad_y, margin = int(th * 0.9), int(th * 0.55), max(16, im.width // 64)
+        x1, y1 = im.width - margin, im.height - margin
+        x0, y0 = x1 - tw - 2 * pad_x, y1 - th - 2 * pad_y
+        d.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) // 2, fill=(10, 14, 22, 150))
+        d.text((x0 + pad_x - box[0], y0 + pad_y - box[1]), text, font=font, fill=(255, 255, 255, 240))
+        Image.alpha_composite(im, layer).convert("RGB").save(path, "JPEG", quality=88, optimize=True,
+                                                             progressive=True, xmp=ai_label_xmp(text))
+    return path
+
+
+def dhash(path: str) -> int:
+    from PIL import Image
+    with Image.open(path) as im:
+        g = im.convert("L").resize((9, 8), Image.LANCZOS)
+        px = list(g.tobytes())
+    return sum(1 << i for i in range(64) if px[(i // 8) * 9 + i % 8] > px[(i // 8) * 9 + i % 8 + 1])
+
+
+def python_checks(path: str, other_hashes=()) -> list:
+    """Problems a script can see: too small, blank, blurry, duplicate."""
+    from PIL import Image, ImageFilter, ImageStat
+    problems = []
+    with Image.open(path) as im:
+        if im.width < 1200 or im.height < 600:
+            problems.append(f"too small ({im.width}x{im.height})")
+        g = im.convert("L")
+        if ImageStat.Stat(g).stddev[0] < 18:
+            problems.append("almost blank (very low contrast)")
+        edges = ImageStat.Stat(g.resize((800, 450)).filter(ImageFilter.FIND_EDGES)).mean[0]
+        if edges < 3.0:
+            problems.append(f"blurry or empty (edge score {edges:.1f})")
+    h = dhash(path)
+    if any(bin(h ^ o).count("1") <= 6 for o in other_hashes):
+        problems.append("near-duplicate of another image")
+    return problems
+
+
+VISION_PROMPT = """You check an image before it is published on a tech news site. The image was made
+for this brief: "{prompt}"
+Look carefully, then return JSON:
+{{"readable_text": true/false,          // any letters, words or numbers you can read, anywhere
+  "logo_or_brand": true/false,           // a company logo, brand mark or recognisable product branding
+  "watermark": true/false,               // a generator mark, sparkle icon, signature or stamp
+  "invented_product": true/false,        // a device that looks like a specific real product but wrong
+                                         // (e.g. a phone with an impossible camera layout or fake logo)
+  "deformed": true/false,                // extra or melted fingers, warped device shapes, broken geometry
+  "matches_brief": true/false,
+  "problems": ["short description of each problem"]}}"""
+
+
+def vision_check(llm, path: str, prompt: str):
+    """List of problems the vision model sees; None if the check could not run."""
+    if llm is None or not hasattr(llm, "vision_json"):
+        return None
+    try:
+        data = llm.vision_json(VISION_PROMPT.format(prompt=prompt[:400]), path)
+    except Exception as e:
+        log.get().info(f"    Vision check unavailable: {str(e)[:120]}")
+        return None
+    problems = []
+    for key, label in (("readable_text", "readable text"), ("logo_or_brand", "logo or brand mark"),
+                       ("watermark", "watermark"), ("invented_product", "invented/fake product"),
+                       ("deformed", "deformed shapes")):
+        if data.get(key) is True:
+            problems.append(label)
+    if data.get("matches_brief") is False:
+        problems.append("does not match the brief")
+    if problems and data.get("problems"):
+        problems.append("; ".join(str(x) for x in data["problems"][:2])[:160])
+    return problems
+
+
+# ---------------------------------------------------------------------------- main entry
+
+def generate_images(cfg, *, title, topic, platform, article_type, slug, count=None, llm=None,
+                    summary="", rumor=False):
+    """Return [{path, role, alt, provider, checks}] for images that passed every check."""
+    logger = log.get()
+    if not cfg.images.get("enabled", True):
+        return []
+    providers = available_providers(cfg)
+    if not providers:
+        logger.info("  Images skipped: no image tool found (gflow-cli or Higgsfield).")
+        return []
+    count = max(1, min(3, count or int(cfg.images.get("per_article", 3))))
+    plans = plan_prompts(llm, title=title, summary=summary, topic=topic, platform=platform,
+                         article_type=article_type, count=count, rumor=rumor)
+    out_dir = cfg.root / "images"
+    out_dir.mkdir(exist_ok=True)
+    raw_dir = out_dir / "raw"
+    raw_dir.mkdir(exist_ok=True)
+    crop = float(cfg.images.get("crop_edge", 0.13))
+    use_vision = cfg.images.get("vision_check", True)
+    attempts = int(cfg.images.get("attempts", 2))
+    results, hashes = [], []
+    for plan in plans:
+        prompt = plan["prompt"]
+        for attempt in range(attempts):
+            uid = uuid.uuid4().hex[:6]
+            raw = str(raw_dir / f"{slug[:40]}-{plan['role']}-{uid}.png")
+            final = str(out_dir / f"{slug[:40]}-{plan['role']}-{uid}.jpg")
+            path, err, used = None, "", ""
+            for prov in providers:
+                path, err = PROVIDERS[prov](cfg, prompt, raw)
+                if path:
+                    used = prov
+                    break
+                logger.info(f"    Image '{plan['role']}' via {prov} failed: {err}")
+            if not path:
+                break                                    # every provider failed: no point retrying
+            try:
+                clean_image(path, final, crop=crop)
+            except Exception as e:
+                logger.info(f"    Image '{plan['role']}' unreadable: {e}")
+                continue
+            problems = python_checks(final, hashes)
+            vis = vision_check(llm, final, prompt) if (use_vision and not problems) else None
+            problems += vis or []
+            if not problems:
+                add_badge(final)
+                hashes.append(dhash(final))
+                results.append({"path": final, "role": plan["role"], "alt": plan["alt"][:125], "provider": used,
+                                "checks": "python+vision" if vis is not None else "python"})
+                break
+            logger.info(f"    Image '{plan['role']}' rejected (attempt {attempt + 1}): {'; '.join(problems)[:200]}")
+            prompt = plan["prompt"] + STRICT
+            try:
+                os.remove(final)
+            except OSError:
+                pass
+    logger.info(f"  Images: {len(results)}/{len(plans)} passed checks")
+    return results

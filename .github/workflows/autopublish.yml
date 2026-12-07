@@ -1,0 +1,166 @@
+# System Update autopilot: research, write, check and publish on a schedule.
+#
+# Runner choice (repository Settings > Secrets and variables > Actions > Variables):
+#   RUNNER = self-hosted     -> runs on your own PC (needed for Google Flow images: gflow uses
+#                               your signed-in Chrome profile, which GitHub's servers don't have)
+#   RUNNER not set           -> runs on GitHub's ubuntu-latest (no Flow images; set the variable
+#                               REQUIRE_IMAGES=false if articles may go live without images there)
+#
+# Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS
+# Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 1), REQUIRE_IMAGES
+# About 3 articles a day: 1 fix guide + up to 2 news-driven. Keep it low; Google penalises scaled content.
+#
+# History (posts.db, used to avoid duplicate articles) is kept on the 'bot-state' branch.
+
+name: Autopilot
+
+on:
+  schedule:
+    # Times are UTC. US audience: 6:30 AM, 10 AM and 3 PM Eastern in winter (one hour later in summer, EDT).
+    - cron: "30 11 * * *"         # 6:30 AM ET: one evergreen fix/how-to guide, ready for the morning searches
+    - cron: "0 15,20 * * *"       # 10 AM and 3 PM ET: news-driven articles (fix stories ranked first)
+    - cron: "0 12 * * 0"          # Sunday 7 AM ET: SEO repair, topic discovery, refresh, audit
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        type: choice
+        options: [auto, errors, seo-fix, faq-convert, discover, audit, research]
+        default: auto
+      count:
+        description: "Articles to write (auto mode)"
+        default: "1"
+      dry_run:
+        description: "Dry run (write previews only, publish nothing)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autopilot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      WP_USER: ${{ secrets.WP_USER }}
+      WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
+      GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+      GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
+      GFLOW_PROFILE: ${{ vars.GFLOW_PROFILE }}
+      GFLOW_CMD: ${{ vars.GFLOW_CMD }}
+      REQUIRE_IMAGES: ${{ vars.REQUIRE_IMAGES }}
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: python -m pip install --disable-pip-version-check -q -r requirements.txt
+
+      - name: Check secrets
+        run: |
+          for v in WP_USER WP_APP_PASSWORD GROQ_API_KEYS; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v is not set"; exit 1; fi
+          done
+
+      - name: Restore history
+        run: |
+          if git fetch -q origin bot-state --depth=1 2>/dev/null; then
+            git show origin/bot-state:posts.db > posts.db && echo "history restored"
+            # topics found by autocomplete discovery on earlier runs (keeps the longer list)
+            if git show origin/bot-state:error_topics.json > topics_prev.json 2>/dev/null; then
+              python -c "import json,sys;a=json.load(open('topics_prev.json',encoding='utf-8-sig'));b=json.load(open('data/error_topics.json',encoding='utf-8-sig'));have={t['topic'].lower() for t in b['topics']};b['topics']+=[t for t in a['topics'] if t['topic'].lower() not in have];json.dump(b,open('data/error_topics.json','w',encoding='utf-8'),indent=2,ensure_ascii=False)" && echo "topics merged"
+            fi
+          else
+            echo "no history yet (first run)"
+          fi
+
+      - name: Tests
+        run: python -m pytest tests -q
+
+      - name: Pick the job
+        id: pick
+        run: |
+          mode="${{ inputs.mode }}"
+          if [ -z "$mode" ]; then
+            case "${{ github.event.schedule }}" in
+              "0 12 * * 0") mode=weekly ;;
+              "30 11 * * *") mode=errors ;;
+              *)            mode=auto ;;
+            esac
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          count="${{ inputs.count }}"
+          echo "count=${count:-${{ vars.ARTICLES_PER_RUN || '1' }}}" >> "$GITHUB_OUTPUT"
+          [ "${{ inputs.dry_run }}" = "true" ] && echo "extra=--dry-run" >> "$GITHUB_OUTPUT" || echo "extra=" >> "$GITHUB_OUTPUT"
+
+      - name: Run
+        run: |
+          case "${{ steps.pick.outputs.mode }}" in
+            auto)     python run.py auto --count "${{ steps.pick.outputs.count }}" ${{ steps.pick.outputs.extra }} ;;
+            errors)   python run.py errors --count 1 ${{ steps.pick.outputs.extra }} ;;
+            seo-fix)  python run.py seo-fix --apply --limit 40 ;;
+            faq-convert) python run.py faq-convert --apply ;;
+            discover) python run.py discover --save ;;
+            audit)    python run.py audit ;;
+            research) python run.py research --count 10 ;;
+            weekly)   python run.py seo-fix --apply --limit 40; python run.py discover --save
+                      python run.py refresh --count 2 --older-than 90; python run.py audit ;;
+          esac
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Autopilot: ${{ steps.pick.outputs.mode }}"
+            runlog="$(ls -t logs/run-*.log 2>/dev/null | head -1)"
+            if [ -n "$runlog" ]; then
+              echo '```'
+              grep -E "=> (LIVE|DRAFT|SKIPPED|PREVIEW)|^\s+- |Topic discovery|FAQ convert|SEO fix" "$runlog" | tail -40
+              echo '```'
+            fi
+            latest="$(ls -t reports/*.md 2>/dev/null | head -1)"
+            [ -n "$latest" ] && { echo; echo "### $(basename "$latest")"; head -60 "$latest"; }
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save history
+        if: always() && steps.pick.outputs.extra == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f posts.db ] || exit 0
+          tmp="$(mktemp -d)"
+          cp posts.db "$tmp/"
+          cp data/error_topics.json "$tmp/" 2>/dev/null || true
+          cd "$tmp"
+          git init -q
+          git checkout -q -b bot-state
+          git config user.name "systemupdate-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add posts.db error_topics.json 2>/dev/null || git add posts.db
+          git commit -qm "bot history $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" bot-state
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ github.run_id }}
+          path: |
+            reports/
+            output/
+            logs/
+          if-no-files-found: ignore
+          retention-days: 30

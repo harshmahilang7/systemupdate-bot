@@ -1,0 +1,10 @@
+requests>=2.31
+python-dotenv>=1.0
+groq>=0.9
+feedparser>=6.0
+trafilatura>=2.0
+markdown>=3.5
+Pillow>=10.0
+pytest>=8.0
+# optional: only for WRITER=claude
+# anthropic>=0.40

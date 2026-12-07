@@ -1,0 +1,41 @@
+# Secrets
+.env
+.env.local
+.env.production
+config.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Generated output
+articles/
+images/
+webstories/
+output/
+reports/
+logs/
+archive/
+*.log
+
+# Database
+posts.db
+posts.db.bak
+
+# WordPress backups and images (never commit)
+wordpress backup/
+*.wpress
+images/raw/
+*.sql
+
+# Workflow scratch
+topics_prev.json

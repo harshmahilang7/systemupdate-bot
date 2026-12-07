@@ -1,0 +1,497 @@
+{
+  "topics": [
+    {
+      "topic": "How to fix Windows Update error 0x80070002",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80070003",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x8007000d",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x800f081f",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80073712",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x800706be",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80070422",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80248007",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0xc1900101",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80070005",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80070070",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Update error 0x80070020",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Microsoft Store error 0x80073CF3",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Microsoft Store error 0x80131500",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Activation error 0x803F7001",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Activation error 0xC004F034",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Blue Screen error 0x0000007E Windows",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Blue Screen error 0x0000001E Windows",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows error 0x80004005 access denied",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows error 0x800F0922 update failed",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Android update failed error",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix insufficient storage Android update",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android system update not downloading",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix software update paused on Android",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android error 963 Google Play",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Google Play Store error 505",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android error 491 Play Store",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android Parse error installing APK",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Unfortunately Settings has stopped Android",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix iPhone update error 4000",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iPhone error 9 iTunes restore",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iOS update stuck on verifying",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iPhone not enough storage for iOS update",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iPhone unable to check for update",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix Chrome error ERR_CONNECTION_REFUSED",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix Chrome error ERR_NAME_NOT_RESOLVED",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix Firefox error SEC_ERROR_UNKNOWN_ISSUER",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix Edge error STATUS_BREAKPOINT",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix Windows 11 update stuck at 0 or 100 percent",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows 11 Start menu not working",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows 11 taskbar not responding",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix no audio output device installed Windows 11",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Wi-Fi not showing in Windows 11",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Bluetooth not working in Windows 11",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows 11 black screen after login",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix 100 percent disk usage Windows 11",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix DRIVER_IRQL_NOT_LESS_OR_EQUAL blue screen",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix CRITICAL_PROCESS_DIED blue screen Windows",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows Security not opening",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Windows 11 automatic repair loop",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix printer offline in Windows 11",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Outlook not syncing emails",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix OneDrive not syncing in Windows 11",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Microsoft Teams not loading",
+      "platform": "windows"
+    },
+    {
+      "topic": "How to fix Android phone not charging",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android Wi-Fi connected but no internet",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Google Play Store not downloading apps",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android apps keep crashing",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android battery draining fast after update",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Android Bluetooth not connecting",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix Samsung phone stuck on boot logo",
+      "platform": "android"
+    },
+    {
+      "topic": "How to fix iPhone stuck on Apple logo",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iPhone battery draining fast after iOS update",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iPhone not connecting to Wi-Fi",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix iCloud backup failed on iPhone",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix Mac not turning on",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix macOS update not installing",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix Mac Wi-Fi not working after update",
+      "platform": "apple"
+    },
+    {
+      "topic": "How to fix Chrome not loading pages",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix ERR_SSL_PROTOCOL_ERROR in Chrome",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix DNS_PROBE_FINISHED_NXDOMAIN",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix Chrome high memory usage",
+      "platform": "browser"
+    },
+    {
+      "topic": "How to fix windows 11 error code 0xc06d007f",
+      "platform": "windows",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android auto not connecting",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android auto not working",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android auto error 8",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android auto has encountered an unexpected error",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android not working on wifi",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android not connecting to wifi",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android not showing up on pc",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android error while searching for networks",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android error code 410",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android error code 555",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android error linux",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android error png",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix android keeps crashing after update",
+      "platform": "android",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone not charging",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone not working on wifi or data",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error 4013",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error turning on share my location",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error 1109",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error 75",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error 4041",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error cannot verify server identity",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error saving video from files",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error 1034",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone error loading higher quality video",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone keeps crashing and turning off",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix iphone keeps crashing apps",
+      "platform": "apple",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chromebook not turning on",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chromebook keyboard not working",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chromebook charger not working",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chromebook not charging",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome not working on mac",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome not working on android",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome not working on iphone",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome not working on macbook",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome not working but safari is",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome not working on ipad",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome error code out of memory",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome error code 5",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome error your connection is not private",
+      "platform": "browser",
+      "source": "autocomplete"
+    },
+    {
+      "topic": "How to fix chrome error code 39",
+      "platform": "browser",
+      "source": "autocomplete"
+    }
+  ]
+}

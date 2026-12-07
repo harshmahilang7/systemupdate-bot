@@ -1,0 +1,102 @@
+{
+  "site": {
+    "url": "https://systemupdate.in",
+    "name": "System Update",
+    "logo_url": "https://systemupdate.in/wp-content/uploads/2026/03/cropped-s.png"
+  },
+  "author": {
+    "name": "Harsh Mahilang",
+    "wp_user_id": 1,
+    "about_url": "https://systemupdate.in/about/"
+  },
+  "region": "usa",
+  "categories": {
+    "windows": {
+      "id": 69,
+      "name": "Windows Updates"
+    },
+    "android": {
+      "id": 73,
+      "name": "Android Updates"
+    },
+    "apple": {
+      "id": 246,
+      "name": "iOS Updates"
+    },
+    "mac": {
+      "id": 72,
+      "name": "macOS Updates"
+    },
+    "security": {
+      "id": 260,
+      "name": "Security News"
+    },
+    "browser": {
+      "id": 163,
+      "name": "Browser Updates"
+    },
+    "linux": {
+      "id": 71,
+      "name": "Linux Updates"
+    },
+    "office": {
+      "id": 261,
+      "name": "Office Updates"
+    },
+    "hardware": {
+      "id": 251,
+      "name": "Hardware & Drivers"
+    },
+    "general": {
+      "id": 160,
+      "name": "Tech Updates"
+    }
+  },
+  "research": {
+    "max_age_hours": 72,
+    "min_sources": 2,
+    "max_sources_per_story": 6,
+    "source_text_chars": 9000,
+    "gap_rounds": 1,
+    "gap_max_sources": 3,
+    "max_single_source_share": 0.5,
+    "allow_rumors": false
+  },
+  "quality": {
+    "min_seo_score": 70,
+    "max_shingle_overlap": 0.08,
+    "max_copied_run_words": 12,
+    "review": true,
+    "review_fix_rounds": 1,
+    "review_block_on": [
+      "certain"
+    ],
+    "max_ai_style_score": 35,
+    "style_fix_sections": 4,
+    "safety_model_check": true,
+    "drop_dead_links": true,
+    "min_content_quality": 65
+  },
+  "images": {
+    "enabled": true,
+    "per_article": 3,
+    "provider": "gflow",
+    "fallback": [
+      "higgsfield"
+    ],
+    "gflow_model": "nano2",
+    "quality": "low",
+    "crop_edge": 0.13,
+    "vision_check": true,
+    "attempts": 2,
+    "require_for_live": true
+  },
+  "webstory": {
+    "enabled": true
+  },
+  "trust": {
+    "enabled": true,
+    "policy_path": "/editorial-policy/",
+    "report_path": "/corrections-policy/"
+  }
+}

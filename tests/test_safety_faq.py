@@ -1,0 +1,152 @@
+"""Safety rules, FAQ accordion, fix-first classification and source-repetition flag."""
+
+from sysupdate.publish.html import faq_accordion
+from sysupdate.quality import humanize, safety
+from sysupdate.write.classify import choose_type
+
+
+def _types(md):
+    return {p["type"] for p in safety.rule_check(md)}
+
+
+def test_abuse_and_unattributed_accusation():
+    t = _types("Microsoft lied about the bug and these idiots ignored users for weeks.")
+    assert {"abuse", "accusation"} <= t
+
+
+def test_attributed_accusation_is_fine():
+    assert "accusation" not in _types("According to the lawsuit, the company illegally kept user data.")
+    assert "accusation" not in _types("Researchers say attackers are stealing your passwords with fake updates.")
+
+
+def test_absolute_claims():
+    assert "absolute claim" in _types("This update is 100% safe and never fails on any PC.")
+    assert not _types("This should fix the problem for most people.")
+
+
+def test_piracy_and_warning_context():
+    assert "piracy" in _types("Download the KMS activator to fix licensing.")
+    assert "piracy" not in _types("Avoid any KMS activator: they often carry malware.")
+
+
+def test_risky_advice_needs_a_warning():
+    assert "risky advice" in _types("Disable Windows Defender to install the tool.")
+    assert "risky advice" not in _types("Temporarily disable Windows Defender, then turn it back on when you are done.")
+
+
+def test_headings_are_not_checked():
+    assert not safety.rule_check("## Is it 100% safe?\n\nIt depends on your setup.")
+
+
+class _NoModel:
+    def json(self, *a, **k):
+        raise RuntimeError("offline")
+
+
+def test_run_without_model_keeps_flags():
+    md, left, info = safety.run(_NoModel(), "The patch is 100% safe for everyone.", brief=None, use_model=False)
+    assert left and left[0]["type"] == "absolute claim"
+
+
+def test_faq_accordion():
+    html = ("<p>Intro</p><h2>Frequently asked questions</h2><h3>Is it safe?</h3><p>Yes, mostly.</p>"
+            "<h3>Will it fix it?</h3><p>Usually.</p><h2>Sources</h2><ul><li>x</li></ul>")
+    out = faq_accordion(html)
+    assert out.count('<details class="su-faq">') == 2
+    assert "<summary>Is it safe?</summary>" in out and "Yes, mostly." in out
+    assert "<h2>Sources</h2>" in out and "<h3>" not in out
+
+
+def test_faq_accordion_without_faq_is_unchanged():
+    html = "<p>Intro</p><h2>Steps</h2><p>Do it.</p>"
+    assert faq_accordion(html) == html
+
+
+def test_problem_stories_become_fix_guides():
+    kw = dict(requested="auto", facts_preview="")
+    assert choose_type(None, topic="Android 18 Beta 1 crash issues on Pixel", label="news", **kw) == "howto"
+    assert choose_type(None, topic="Windows 11 KB5050 update fails to install", label="update", **kw) == "howto"
+    assert choose_type(None, topic="Chrome 140 adds tab groups sync", label="fix", **kw) == "howto"
+
+
+def test_repeated_source_flag():
+    t = ("ShiftDelete.Net reports the app crashes on launch for many users today. ShiftDelete.Net notes the "
+         "bug hits Pixel 9 phones first and spreads. According to ShiftDelete.Net the fix is coming next week "
+         "for everyone. Google has not confirmed a date yet, but a patch is in testing now for most owners.")
+    assert any("ShiftDelete.Net" in f for f in humanize._section_flags(t))
+
+
+def test_faq_accordion_h4_and_gutenberg_blocks():
+    html = ('<!-- wp:heading --><h2 class="wp-block-heading">Frequently Asked Questions</h2><!-- /wp:heading -->\n'
+            '<!-- wp:heading {"level":4} --><h4>Is it free?</h4><!-- /wp:heading -->\n'
+            '<!-- wp:paragraph --><p>Yes.</p><!-- /wp:paragraph -->\n'
+            '<!-- wp:heading {"level":4} --><h4>Does it work offline?</h4><!-- /wp:heading -->\n'
+            '<!-- wp:paragraph --><p>No.</p><!-- /wp:paragraph -->\n'
+            '<!-- wp:heading --><h2>Sources</h2><!-- /wp:heading -->')
+    out = faq_accordion(html)
+    assert out.count('<details class="su-faq">') == 2
+    assert "<!-- wp:html -->" in out and out.count("<!-- wp:heading -->") == out.count("<!-- /wp:heading -->")
+    assert faq_accordion(out) == out                      # idempotent
+
+
+def test_trust_box_and_placement():
+    from sysupdate.publish.html import insert_before_sources, trust_box
+    box = trust_box(checked="December 8, 2026", n_sources=4, n_official=2, site_url="https://systemupdate.in/")
+    assert "4 sources (2 official)" in box and "https://systemupdate.in/corrections-policy/" in box
+    out = insert_before_sources("<p>x</p><h2>Sources</h2><ul></ul>", box)
+    assert out.index("su-trust") < out.index("<h2>Sources</h2>")
+
+
+def test_drop_dead_links(monkeypatch):
+    from sysupdate.publish import links
+    monkeypatch.setattr(links, "_alive", lambda u: "dead" not in u)
+    md = ("See [the guide](https://example.com/dead-page) and [docs](https://learn.microsoft.com/x) "
+          "and [our post](https://systemupdate.in/a/).")
+    out, dead = links.drop_dead_links(md, "https://systemupdate.in", keep=[])
+    assert dead == ["https://example.com/dead-page"]
+    assert "the guide and [docs](https://learn.microsoft.com/x)" in out and "(https://systemupdate.in/a/)" in out
+
+
+def test_discover_filters_vague_and_duplicates():
+    from sysupdate.research import discover
+    fake = {"how to fix iphone": ["how to fix iphone error 4013", "how to fix iphone not working properly",
+                                  "iphone 17 pro review"]}
+    got = discover.new_topics([{"topic": "How to fix iPhone error 4013 restore", "platform": "apple"}],
+                              suggest_fn=lambda q, r: fake.get(q, ["iphone keeps crashing after update"]))
+    topics = [t["topic"] for t in got]
+    assert "How to fix iphone keeps crashing after update" in topics
+    assert not any("properly" in t or "review" in t or "4013" in t for t in topics)
+
+
+def test_winre_dism_online_is_flagged():
+    from sysupdate.quality import reality
+    md = ("## If Windows won't start\n\nBoot from the installation USB and open Command Prompt.\n\n"
+          "Run `DISM /Online /Cleanup-Image /RestoreHealth`.\n\n## Sources\n")
+    assert any("DISM /Online" in i for i in reality.check(md, "How to fix error 0x8007000d", ""))
+    ok = md.replace("DISM /Online", "DISM /Image:C:\\")
+    assert not reality.check(ok, "How to fix error 0x8007000d", "")
+
+
+def test_ai_label_written(tmp_path):
+    from PIL import Image
+    from sysupdate.publish import images
+    p = tmp_path / "x.jpg"
+    Image.new("RGB", (1600, 900), (40, 90, 160)).save(p)
+    images.add_badge(str(p))
+    x = Image.open(p).info.get("xmp") or b""
+    assert b"trainedAlgorithmicMedia" in (x if isinstance(x, bytes) else x.encode())
+
+
+def test_vendored_content_quality():
+    from sysupdate.quality.vendor.content_quality import analyse
+    good = ("Microsoft released KB5050094 on January 28, 2026 for Windows 11 24H2. It fixes error 0x8007000d "
+            "in Windows Update and raises the build to 26100.3037. ") * 20
+    assert analyse(good)["overall_quality"] >= 65
+
+
+def test_us_focus_drops_non_us_stories():
+    from sysupdate.research.screen import rule_reject
+    assert rule_reject("Samsung Galaxy S27 India launch date and price") == "non-us"
+    assert rule_reject("Jio users report network outage") == "non-us"
+    assert rule_reject("Verizon outage hits iPhone users") is None
+    assert rule_reject("Jio users report network outage", region="india") != "non-us"
