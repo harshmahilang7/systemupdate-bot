@@ -348,33 +348,43 @@ def title_card(title: str, platform: str, article_type: str, out_path: str, size
     for i, rad in enumerate((520, 380, 250)):           # soft rings, top-right
         d.ellipse((w - 300 - rad, -180 - rad // 3, w - 300 + rad, -180 + rad * 5 // 3 - rad // 3),
                   outline=(*accent, ), width=2 + i)
-    margin = 110
-    chip_font = _font(34)
+    # Safe area: themes crop thumbnails to 3:2, 4:3 (cuts up to 12.5% per side) or show them small,
+    # so everything sits centred inside the middle 66% of the width.
+    safe = int(w * 0.17)
+    cx = w // 2
+    chip_font = _font(32)
     cb = d.textbbox((0, 0), label, font=chip_font)
-    d.rounded_rectangle((margin, 120, margin + cb[2] - cb[0] + 48, 120 + cb[3] - cb[1] + 30), radius=26,
-                        fill=accent)
-    d.text((margin + 24 - cb[0], 135 - cb[1]), label, font=chip_font, fill=(10, 14, 22))
+    chip_w, chip_h = cb[2] - cb[0] + 48, cb[3] - cb[1] + 28
     text = re.sub(r"\s+", " ", title).strip()
-    for fs in range(96, 50, -4):                        # biggest size that fits in 4 lines
+    for fs in range(92, 44, -4):                        # biggest size that fits in 4 lines
         font = _font(fs)
         lines, cur = [], ""
         for word in text.split():
             trial = f"{cur} {word}".strip()
-            if d.textlength(trial, font=font) <= w - 2 * margin:
+            if d.textlength(trial, font=font) <= w - 2 * safe or not cur:
                 cur = trial
             else:
                 lines.append(cur)
                 cur = word
         lines.append(cur)
-        if len(lines) <= 4:
+        if len(lines) <= 4 and all(d.textlength(x, font=font) <= w - 2 * safe for x in lines):
             break
-    y = 250
-    for line in lines[:4]:
-        d.text((margin, y), line, font=font, fill=(255, 255, 255))
-        y += int(fs * 1.18)
-    d.rectangle((margin, h - 150, margin + 160, h - 142), fill=accent)
+    lines = lines[:4]
+    line_h = int(fs * 1.2)
+    block = chip_h + 48 + line_h * len(lines) + 40 + 8
+    y = max(70, (h - 90 - block) // 2)
+    d.rounded_rectangle((cx - chip_w // 2, y, cx + chip_w // 2, y + chip_h), radius=chip_h // 2, fill=accent)
+    d.text((cx - (cb[2] - cb[0]) // 2 - cb[0], y + 14 - cb[1]), label, font=chip_font, fill=(10, 14, 22))
+    y += chip_h + 48
+    for line in lines:
+        d.text((cx - d.textlength(line, font=font) / 2, y), line, font=font, fill=(255, 255, 255))
+        y += line_h
+    y += 40
+    d.rectangle((cx - 80, y, cx + 80, y + 8), fill=accent)
+    brand = "systemupdate.in"
+    bf = _font(34)
+    d.text((cx - d.textlength(brand, font=bf) / 2, h - 78), brand, font=bf, fill=(235, 240, 250))
     im.save(out_path, "JPEG", quality=90, optimize=True, progressive=True)
-    add_badge(out_path, ai=False)
     return out_path
 
 
@@ -390,7 +400,8 @@ def add_badge(path: str, text: str = "systemupdate.in", ai: bool = True):
         box = d.textbbox((0, 0), text, font=font)
         tw, th = box[2] - box[0], box[3] - box[1]
         pad_x, pad_y, margin = int(th * 0.9), int(th * 0.55), max(16, im.width // 64)
-        x1, y1 = im.width - margin, im.height - margin
+        # inset from the right so it survives the theme's 3:2 / 4:3 thumbnail crops (up to 12.5% per side)
+        x1, y1 = im.width - max(margin, int(im.width * 0.13)), im.height - margin
         x0, y0 = x1 - tw - 2 * pad_x, y1 - th - 2 * pad_y
         d.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) // 2, fill=(10, 14, 22, 150))
         d.text((x0 + pad_x - box[0], y0 + pad_y - box[1]), text, font=font, fill=(255, 255, 255, 240))
