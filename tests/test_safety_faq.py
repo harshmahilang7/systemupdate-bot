@@ -183,7 +183,19 @@ def test_cloudflare_provider(monkeypatch, tmp_path):
     monkeypatch.setattr(images.requests, "post", lambda url, **k: seen.update(url=url, k=k) or R())
     cfg = type("C", (), {"images": {"flux_steps": 8}})()
     path, err = images._cloudflare(cfg, "a laptop on a desk", str(tmp_path / "raw.jpg"))
+    assert err is None and "flux-2-klein-4b" in seen["url"]                     # FLUX.2 first, multipart
+    assert seen["k"]["files"]["width"] == (None, "1536") and "prompt" in seen["k"]["files"]
+    cfg.images["cf_model"] = "@cf/black-forest-labs/flux-1-schnell"
+    path, err = images._cloudflare(cfg, "a laptop on a desk", str(tmp_path / "raw.jpg"))
     assert err is None and "flux-1-schnell" in seen["url"] and seen["k"]["json"]["steps"] == 8
+
+    class Quota(R):
+        status_code = 429
+        text = "you have used up your daily free allocation of 10,000 neurons"
+    urls = []
+    monkeypatch.setattr(images.requests, "post", lambda url, **k: urls.append(url) or Quota())
+    cfg.images.pop("cf_model")
+    assert images._cloudflare(cfg, "x", str(tmp_path / "r.jpg"))[0] is None and len(urls) == 1
     images.clean_image(path, str(tmp_path / "out.jpg"), crop=0.0)
     assert Image.open(tmp_path / "out.jpg").size == (1600, 900)
     assert "cloudflare" in images.available_providers(type("C", (), {"images": {"provider": "gflow",

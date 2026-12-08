@@ -217,38 +217,62 @@ def _higgsfield(cfg, prompt: str, raw_path: str):
         return None, str(e)
 
 
-CF_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+CF_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"     # FLUX.2: sharper, native 16:9, ~156 neurons/image
+CF_FALLBACK = "@cf/black-forest-labs/flux-1-schnell"   # square only, ~96 neurons/image
+CF_SIZE = (1536, 864)                                  # multiples of 16; 6 tiles of 512
 
 
 def cloudflare_ready() -> bool:
     return bool(os.getenv("CF_ACCOUNT_ID", "").strip() and os.getenv("CF_API_TOKEN", "").strip())
 
 
-def _cloudflare(cfg, prompt: str, raw_path: str):
-    """FLUX.1-schnell on Cloudflare Workers AI (free daily allowance). Returns a square image;
-    clean_image() crops it to 16:9."""
-    import base64
+def _cf_prompt(prompt: str) -> str:
+    return ("Wide shot from a slight distance, the whole subject fully visible and centered vertically, "
+            "nothing cut off. " + prompt + " Plain unbranded surfaces with no lettering anywhere; edge-to-edge "
+            "screens with no bezel logo and no taskbar. Shallow depth of field: keyboards, bezels and small "
+            "parts softly out of focus.")[:2000]
+
+
+def _cf_call(model: str, cfg, prompt: str):
+    """One Workers AI call. FLUX.2 models take multipart form data, FLUX.1 takes JSON."""
     account, token = os.getenv("CF_ACCOUNT_ID", "").strip(), os.getenv("CF_API_TOKEN", "").strip()
-    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{CF_MODEL}"
-    try:
-        r = requests.post(url, headers={"Authorization": f"Bearer {token}"},
-                          json={"prompt": ("Wide shot from a slight distance, the whole subject fully visible "
-                                           "and centered vertically, nothing cut off. " + prompt +
-                                           " Plain unbranded surfaces with no lettering anywhere; edge-to-edge "
-                                           "screens with no bezel logo and no taskbar. Shallow depth "
-                                           "of field: keyboards, bezels and small parts softly out of focus.")[:2000], "steps": int(cfg.images.get("flux_steps", 8))}, timeout=120)
-    except requests.RequestException as e:
-        return None, f"Cloudflare request failed: {str(e)[:150]}"
-    if r.status_code != 200:
-        return None, f"Cloudflare HTTP {r.status_code}: {r.text[:150]}"
-    try:
-        img = (r.json().get("result") or {}).get("image")
-        if not img:
-            return None, "Cloudflare returned no image"
-        Path(raw_path).write_bytes(base64.b64decode(img))
-        return raw_path, None
-    except (ValueError, TypeError) as e:
-        return None, f"Cloudflare reply unreadable: {e}"
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}"
+    headers = {"Authorization": f"Bearer {token}"}
+    if "flux-2" in model:
+        w, h = cfg.images.get("flux2_size", CF_SIZE)
+        form = {"prompt": (None, _cf_prompt(prompt)), "width": (None, str(w)), "height": (None, str(h))}
+        return requests.post(url, headers=headers, files=form, timeout=180)
+    return requests.post(url, headers=headers, timeout=120,
+                         json={"prompt": _cf_prompt(prompt), "steps": int(cfg.images.get("flux_steps", 8))})
+
+
+def _cloudflare(cfg, prompt: str, raw_path: str):
+    """FLUX on Cloudflare Workers AI (free 10,000 neurons/day, reset 00:00 UTC). Tries the FLUX.2 model
+    first, then FLUX.1-schnell if FLUX.2 errors for a reason other than the daily limit."""
+    import base64
+    models = list(dict.fromkeys([cfg.images.get("cf_model", CF_MODEL), CF_FALLBACK]))
+    err = "no model tried"
+    for model in models:
+        try:
+            r = _cf_call(model, cfg, prompt)
+        except requests.RequestException as e:
+            err = f"Cloudflare request failed: {str(e)[:150]}"
+            continue
+        if r.status_code != 200:
+            err = f"Cloudflare HTTP {r.status_code} ({model.split('/')[-1]}): {r.text[:150]}"
+            if r.status_code == 429 or "daily free allocation" in r.text:
+                return None, err                          # account-wide limit: no other model will work
+            continue
+        try:
+            img = (r.json().get("result") or {}).get("image")
+            if not img:
+                err = f"Cloudflare returned no image ({model})"
+                continue
+            Path(raw_path).write_bytes(base64.b64decode(img))
+            return raw_path, None
+        except (ValueError, TypeError) as e:
+            err = f"Cloudflare reply unreadable: {e}"
+    return None, err
 
 
 PROVIDERS = {"gflow": _gflow, "cloudflare": _cloudflare, "higgsfield": _higgsfield}
