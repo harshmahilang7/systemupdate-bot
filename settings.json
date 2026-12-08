@@ -90,6 +90,8 @@
     "crop_edge": 0.13,
     "vision_check": true,
     "attempts": 3,
+    "hero_provider": "leonardo",
+    "leonardo_model": "phoenix",
     "require_for_live": true,
     "flux_steps": 8,
     "card_fallback": true

@@ -275,8 +275,46 @@ def _cloudflare(cfg, prompt: str, raw_path: str):
     return None, err
 
 
-PROVIDERS = {"gflow": _gflow, "cloudflare": _cloudflare, "higgsfield": _higgsfield}
-CROP = {"gflow": None, "cloudflare": 0.0, "higgsfield": 0.0}    # None = settings crop_edge (Flow watermark)
+LEONARDO = {"phoenix": "@cf/leonardo/phoenix-1.0", "lucid": "@cf/leonardo/lucid-origin"}
+LEO_NEG = ("text, letters, words, numbers, logo, brand name, watermark, signature, taskbar, user interface, "
+           "collage, deformed hands, extra fingers")
+
+
+def _leonardo(cfg, prompt: str, raw_path: str, which: str = ""):
+    """Leonardo Phoenix / Lucid Origin on Cloudflare Workers AI. Best photo quality, but ~2,400-2,800
+    neurons per 1024x576 image (free allowance: 10,000/day), so settings use it for the hero image only."""
+    import base64
+    which = which or cfg.images.get("leonardo_model", "phoenix")
+    model = LEONARDO.get(which, which)
+    account, token = os.getenv("CF_ACCOUNT_ID", "").strip(), os.getenv("CF_API_TOKEN", "").strip()
+    w, h = cfg.images.get("leonardo_size", (1024, 576))
+    body = {"prompt": _cf_prompt(prompt), "width": w, "height": h,
+            "num_steps": int(cfg.images.get("leonardo_steps", 25 if "phoenix" in model else 20))}
+    if "phoenix" in model:
+        body["negative_prompt"] = LEO_NEG
+    try:
+        r = requests.post(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}",
+                          headers={"Authorization": f"Bearer {token}"}, json=body, timeout=180)
+    except requests.RequestException as e:
+        return None, f"Leonardo request failed: {str(e)[:150]}"
+    if r.status_code != 200:
+        return None, f"Leonardo HTTP {r.status_code}: {r.text[:150]}"
+    try:
+        if r.headers.get("content-type", "").startswith("image/"):
+            data = r.content                                   # Phoenix: raw JPEG
+        else:
+            img = (r.json().get("result") or {}).get("image")   # Lucid Origin: JSON base64
+            if not img:
+                return None, "Leonardo returned no image"
+            data = base64.b64decode(img)
+        Path(raw_path).write_bytes(data)
+        return raw_path, None
+    except (ValueError, TypeError) as e:
+        return None, f"Leonardo reply unreadable: {e}"
+
+
+PROVIDERS = {"gflow": _gflow, "cloudflare": _cloudflare, "leonardo": _leonardo, "higgsfield": _higgsfield}
+CROP = {"gflow": None, "cloudflare": 0.0, "leonardo": 0.0, "higgsfield": 0.0}    # None = settings crop_edge (Flow watermark)
 
 
 def available_providers(cfg) -> list:
@@ -287,7 +325,7 @@ def available_providers(cfg) -> list:
             out.append(p)
         elif p == "higgsfield" and higgsfield_path():
             out.append(p)
-        elif p == "cloudflare" and cloudflare_ready():
+        elif p in ("cloudflare", "leonardo") and cloudflare_ready():
             out.append(p)
     return out
 
@@ -597,6 +635,7 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
     crop = float(cfg.images.get("crop_edge", 0.13))
     use_vision = cfg.images.get("vision_check", True)
     attempts = int(cfg.images.get("attempts", 2))
+    hero_prov = cfg.images.get("hero_provider", "")
     results, hashes = [], []
     for plan in plans:
         prompt = plan["prompt"]
@@ -605,7 +644,10 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
             raw = str(raw_dir / f"{slug[:40]}-{plan['role']}-{uid}.png")
             final = str(out_dir / f"{slug[:40]}-{plan['role']}-{uid}.jpg")
             path, err, used = None, "", ""
-            for prov in providers:
+            provs = providers
+            if plan["role"] == "hero" and attempt == 0 and hero_prov and hero_prov not in providers                     and (hero_prov != "leonardo" or cloudflare_ready()):
+                provs = [hero_prov] + providers        # premium model gets one try at the featured image
+            for prov in provs:
                 path, err = PROVIDERS[prov](cfg, prompt, raw)
                 if path:
                     used = prov
