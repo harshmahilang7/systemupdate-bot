@@ -211,8 +211,10 @@ def _cloudflare(cfg, prompt: str, raw_path: str):
     url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{CF_MODEL}"
     try:
         r = requests.post(url, headers={"Authorization": f"Bearer {token}"},
-                          json={"prompt": (prompt + " Keep the main subject in the middle band of the frame, "
-                                           "with plain space above and below it.")[:2000], "steps": int(cfg.images.get("flux_steps", 8))}, timeout=120)
+                          json={"prompt": ("Wide shot from a slight distance, the whole subject fully visible "
+                                           "and centered vertically, nothing cut off. " + prompt +
+                                           " Plain unbranded surfaces with no lettering anywhere. Shallow depth "
+                                           "of field: keyboards, bezels and small parts softly out of focus.")[:2000], "steps": int(cfg.images.get("flux_steps", 8))}, timeout=120)
     except requests.RequestException as e:
         return None, f"Cloudflare request failed: {str(e)[:150]}"
     if r.status_code != 200:
