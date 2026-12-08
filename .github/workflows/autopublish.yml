@@ -15,11 +15,21 @@
 name: Autopilot
 
 on:
+  # Times are UTC (US Eastern = UTC-5 in winter). GitHub skips scheduled runs when it is busy, so
+  # every slot has 3 start times about an hour apart. The 'gate' job lets only the first one that
+  # actually starts do the work; the others stop in seconds (slot record: slots.txt on bot-state).
   schedule:
-    # Times are UTC. US audience: 6:30 AM, 10 AM and 3 PM Eastern in winter (one hour later in summer, EDT).
-    - cron: "30 11 * * *"         # 6:30 AM ET: one evergreen fix/how-to guide, ready for the morning searches
-    - cron: "0 15,20 * * *"       # 10 AM and 3 PM ET: news-driven articles (fix stories ranked first)
-    - cron: "0 12 * * 0"          # Sunday 7 AM ET: SEO repair, topic discovery, refresh, audit
+    - cron: "31 11 * * *"         # slot 'errors' (6:30 AM ET): one evergreen fix/how-to guide
+    - cron: "41 12 * * *"         #   backup
+    - cron: "51 13 * * *"         #   backup
+    - cron: "7 15 * * *"          # slot 'news1' (10 AM ET): news-driven article, fix stories first
+    - cron: "17 16 * * *"         #   backup
+    - cron: "27 17 * * *"         #   backup
+    - cron: "7 20 * * *"          # slot 'news2' (3 PM ET): news-driven article
+    - cron: "17 21 * * *"         #   backup
+    - cron: "27 22 * * *"         #   backup
+    - cron: "13 9 * * 0"          # slot 'weekly' (Sunday 4 AM ET): SEO repair, topics, refresh, audit
+    - cron: "43 10 * * 0"         #   backup
   workflow_dispatch:
     inputs:
       mode:
@@ -47,7 +57,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.slot.outputs.go }}
+      mode: ${{ steps.slot.outputs.mode }}
+      key: ${{ steps.slot.outputs.key }}
+    steps:
+      - name: Which slot, and has it already run today?
+        id: slot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"; echo "manual run"; exit 0
+          fi
+          h=$((10#$(date -u +%H))); dow=$(date -u +%u); day=$(date -u +%F)
+          if [ "$dow" = 7 ] && [ $h -ge 9 ] && [ $h -le 10 ]; then slot=weekly; mode=weekly
+          elif [ $h -ge 11 ] && [ $h -le 14 ]; then slot=errors; mode=errors
+          elif [ $h -ge 15 ] && [ $h -le 19 ]; then slot=news1; mode=auto
+          elif [ $h -ge 20 ] && [ $h -le 23 ]; then slot=news2; mode=auto
+          else echo "go=false" >> "$GITHUB_OUTPUT"; echo "outside every slot"; exit 0; fi
+          key="$day $slot"
+          done_list="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/slots.txt?ref=bot-state" 2>/dev/null || true)"
+          if printf '%s\n' "$done_list" | grep -qxF "$key"; then
+            echo "go=false" >> "$GITHUB_OUTPUT"; echo "slot '$key' already ran today: nothing to do"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"; echo "slot '$key': running $mode"
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"; echo "key=$key" >> "$GITHUB_OUTPUT"
+
   run:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     defaults:
@@ -90,6 +134,7 @@ jobs:
         run: |
           if git fetch -q origin bot-state --depth=1 2>/dev/null; then
             git show origin/bot-state:posts.db > posts.db && echo "history restored"
+            git show origin/bot-state:slots.txt > slots.txt 2>/dev/null || true
             # topics found by autocomplete discovery on earlier runs (keeps the longer list)
             if git show origin/bot-state:error_topics.json > topics_prev.json 2>/dev/null; then
               python -c "import json,sys;a=json.load(open('topics_prev.json',encoding='utf-8-sig'));b=json.load(open('data/error_topics.json',encoding='utf-8-sig'));have={t['topic'].lower() for t in b['topics']};b['topics']+=[t for t in a['topics'] if t['topic'].lower() not in have];json.dump(b,open('data/error_topics.json','w',encoding='utf-8'),indent=2,ensure_ascii=False)" && echo "topics merged"
@@ -105,13 +150,8 @@ jobs:
         id: pick
         run: |
           mode="${{ inputs.mode }}"
-          if [ -z "$mode" ]; then
-            case "${{ github.event.schedule }}" in
-              "0 12 * * 0") mode=weekly ;;
-              "30 11 * * *") mode=errors ;;
-              *)            mode=auto ;;
-            esac
-          fi
+          [ -z "$mode" ] && mode="${{ needs.gate.outputs.mode }}"
+          [ -z "$mode" ] && mode=auto
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           count="${{ inputs.count }}"
           echo "count=${count:-${{ vars.ARTICLES_PER_RUN || '1' }}}" >> "$GITHUB_OUTPUT"
@@ -153,16 +193,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          [ -f posts.db ] || exit 0
+          touch slots.txt
+          key="${{ needs.gate.outputs.key }}"
+          if [ -n "$key" ]; then echo "$key" >> slots.txt; tail -n 300 slots.txt > slots.tmp && mv slots.tmp slots.txt; fi
           tmp="$(mktemp -d)"
-          cp posts.db "$tmp/"
+          [ -f posts.db ] && cp posts.db "$tmp/"
+          cp slots.txt "$tmp/"
           cp data/error_topics.json "$tmp/" 2>/dev/null || true
           cd "$tmp"
           git init -q
           git checkout -q -b bot-state
           git config user.name "systemupdate-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add posts.db error_topics.json 2>/dev/null || git add posts.db
+          git add -A
           git commit -qm "bot history $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" bot-state
 
