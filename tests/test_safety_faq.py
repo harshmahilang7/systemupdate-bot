@@ -162,3 +162,30 @@ def test_title_card(tmp_path):
     assert b"trainedAlgorithmicMedia" not in (im.info.get("xmp") or b"")   # not AI, not labelled AI
     assert not images.python_checks(str(out))                                # passes blank/blur checks
     assert images._card_label("iPhone Wi-Fi Calling not working", "apple", "howto")[0].startswith("IPHONE")
+
+
+def test_cloudflare_provider(monkeypatch, tmp_path):
+    import base64, io
+    from PIL import Image
+    from sysupdate.publish import images
+    buf = io.BytesIO()
+    Image.new("RGB", (1024, 1024), (90, 120, 160)).save(buf, "JPEG")
+
+    class R:
+        status_code = 200
+        text = ""
+        def json(self):
+            return {"success": True, "result": {"image": base64.b64encode(buf.getvalue()).decode()}}
+
+    seen = {}
+    monkeypatch.setenv("CF_ACCOUNT_ID", "acc")
+    monkeypatch.setenv("CF_API_TOKEN", "tok")
+    monkeypatch.setattr(images.requests, "post", lambda url, **k: seen.update(url=url, k=k) or R())
+    cfg = type("C", (), {"images": {"flux_steps": 8}})()
+    path, err = images._cloudflare(cfg, "a laptop on a desk", str(tmp_path / "raw.jpg"))
+    assert err is None and "flux-1-schnell" in seen["url"] and seen["k"]["json"]["steps"] == 8
+    images.clean_image(path, str(tmp_path / "out.jpg"), crop=0.0)
+    assert Image.open(tmp_path / "out.jpg").size == (1600, 900)
+    assert "cloudflare" in images.available_providers(type("C", (), {"images": {"provider": "gflow",
+                                                                                  "fallback": ["cloudflare"]},
+                                                                      "gflow_cmd": "/nope"})())

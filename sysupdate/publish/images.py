@@ -196,7 +196,39 @@ def _higgsfield(cfg, prompt: str, raw_path: str):
         return None, str(e)
 
 
-PROVIDERS = {"gflow": _gflow, "higgsfield": _higgsfield}
+CF_MODEL = "@cf/black-forest-labs/flux-1-schnell"
+
+
+def cloudflare_ready() -> bool:
+    return bool(os.getenv("CF_ACCOUNT_ID", "").strip() and os.getenv("CF_API_TOKEN", "").strip())
+
+
+def _cloudflare(cfg, prompt: str, raw_path: str):
+    """FLUX.1-schnell on Cloudflare Workers AI (free daily allowance). Returns a square image;
+    clean_image() crops it to 16:9."""
+    import base64
+    account, token = os.getenv("CF_ACCOUNT_ID", "").strip(), os.getenv("CF_API_TOKEN", "").strip()
+    url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{CF_MODEL}"
+    try:
+        r = requests.post(url, headers={"Authorization": f"Bearer {token}"},
+                          json={"prompt": (prompt + " Keep the main subject in the middle band of the frame, "
+                                           "with plain space above and below it.")[:2000], "steps": int(cfg.images.get("flux_steps", 8))}, timeout=120)
+    except requests.RequestException as e:
+        return None, f"Cloudflare request failed: {str(e)[:150]}"
+    if r.status_code != 200:
+        return None, f"Cloudflare HTTP {r.status_code}: {r.text[:150]}"
+    try:
+        img = (r.json().get("result") or {}).get("image")
+        if not img:
+            return None, "Cloudflare returned no image"
+        Path(raw_path).write_bytes(base64.b64decode(img))
+        return raw_path, None
+    except (ValueError, TypeError) as e:
+        return None, f"Cloudflare reply unreadable: {e}"
+
+
+PROVIDERS = {"gflow": _gflow, "cloudflare": _cloudflare, "higgsfield": _higgsfield}
+CROP = {"gflow": None, "cloudflare": 0.0, "higgsfield": 0.0}    # None = settings crop_edge (Flow watermark)
 
 
 def available_providers(cfg) -> list:
@@ -206,6 +238,8 @@ def available_providers(cfg) -> list:
         if p == "gflow" and gflow_path(cfg):
             out.append(p)
         elif p == "higgsfield" and higgsfield_path():
+            out.append(p)
+        elif p == "cloudflare" and cloudflare_ready():
             out.append(p)
     return out
 
@@ -468,7 +502,7 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
             if not path:
                 break                                    # every provider failed: no point retrying
             try:
-                clean_image(path, final, crop=crop)
+                clean_image(path, final, crop=crop if CROP.get(used) is None else CROP[used])
             except Exception as e:
                 logger.info(f"    Image '{plan['role']}' unreadable: {e}")
                 continue

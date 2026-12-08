@@ -53,6 +53,8 @@ jobs:
       WP_USER: ${{ secrets.WP_USER }}
       WP_APP_PASSWORD: ${{ secrets.WP_APP_PASSWORD }}
       GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+      CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
       GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
       GFLOW_PROFILE: ${{ vars.GFLOW_PROFILE }}
       GFLOW_CMD: ${{ vars.GFLOW_CMD }}
