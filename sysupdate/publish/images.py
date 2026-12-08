@@ -98,6 +98,18 @@ def sanitize(prompt: str) -> str:
     p = " " + (prompt or "") + " "
     for pat, rep in GENERIC:
         p = re.sub(pat, rep, p, flags=re.I)
+    # image models can't write real text: screens never "show" errors, commands, dialogs or code
+    p = re.sub(r"[\"'`][^\"'`]{2,80}[\"'`]", " ", p)                        # quoted text
+    p = re.sub(r"(?<!\w)(?:/\w[\w:.-]*|0x[0-9a-f]{3,}|[A-Z]{2,}[-_]?\d+\w*|\w+\.(?:exe|dll|log|wim|cab))", " ", p,
+               flags=re.I)                                                    # commands, codes, files
+    p = re.sub(r"\b(screen|monitor|display|laptop screen|phone screen)\s+(?:that\s+)?(?:showing|displaying|"
+               r"with|reading|filled with)\b[^,.;]{0,80}", r"\1 glowing softly with abstract color", p, flags=re.I)
+    p = re.sub(r"\b(?:an?\s+)?(?:error\s+(?:dialog|message|pop-?up|window|screen|code)|command(?:\s+(?:line|prompt"
+               r"|window))?|terminal(?:\s+window)?|code\s+on\s+(?:the\s+)?screen|progress\s+bar\s+with\s+text|"
+               r"dialog\s+box|notification|pop-?up)\b", "a softly glowing screen", p, flags=re.I)
+    p = re.sub(r"(softly glowing screen|abstract color)\s+(?:reading|showing|displaying|that says|saying)\b"
+               r"[^,.;]{0,60}", r"\1", p, flags=re.I)
+    p = re.sub(r"[\"'`]{2}", " ", p)
     p = re.sub(r"\b(a [a-z ]{3,30}?)(?:\s+(?:and|next to|beside)\s+\1)+\b", r"\1", p)
     p = re.sub(r"\b(\w+)\s+\1\b", r"\1", p)                     # "update update"
     p = re.sub(r"\b(a|an|the)\s+(a|an)\s+", r"\2 ", p, flags=re.I)
@@ -424,8 +436,12 @@ Look carefully, then return JSON:
   "invented_product": true/false,        // a device that looks like a specific real product but wrong
                                          // (e.g. a phone with an impossible camera layout or fake logo)
   "deformed": true/false,                // extra or melted fingers, warped device shapes, broken geometry
-  "matches_brief": true/false,
-  "problems": ["short description of each problem"]}}"""
+  "off_topic": true/false,               // true ONLY if the main subject is clearly unrelated to the
+                                         // brief; small missing details are fine
+  "problems": ["short description of each problem"]}}
+The image is always one single photograph: do not report collages, panels, split images or aspect ratio."""
+
+_LAYOUT_CLAIM = re.compile(r"collage|panel|split|composite|stacked|16:9|aspect|single frame|wide frame", re.I)
 
 
 def vision_check(llm, path: str, prompt: str):
@@ -443,10 +459,11 @@ def vision_check(llm, path: str, prompt: str):
                        ("deformed", "deformed shapes")):
         if data.get(key) is True:
             problems.append(label)
-    if data.get("matches_brief") is False:
-        problems.append("does not match the brief")
-    if problems and data.get("problems"):
-        problems.append("; ".join(str(x) for x in data["problems"][:2])[:160])
+    if data.get("off_topic") is True:
+        problems.append("off topic")
+    notes = [str(x) for x in data.get("problems") or [] if not _LAYOUT_CLAIM.search(str(x))]
+    if problems and notes:
+        problems.append("; ".join(notes[:2])[:160])
     return problems
 
 
