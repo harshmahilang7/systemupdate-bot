@@ -218,5 +218,6 @@ jobs:
             reports/
             output/
             logs/
+            images/*.jpg
           if-no-files-found: ignore
           retention-days: 30
