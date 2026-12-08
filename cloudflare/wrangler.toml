@@ -1,0 +1,10 @@
+name = "autopilot-clock"
+main = "trigger-worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[vars]
+GH_REPO = "harshmahilang7/systemupdate-bot"
+
+[triggers]
+crons = ["35 11 * * *", "10 15 * * *", "10 20 * * *", "15 9 * * SUN"]

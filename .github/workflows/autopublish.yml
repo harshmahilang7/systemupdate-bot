@@ -48,6 +48,9 @@ on:
         description: "Save as WordPress draft even if every check passes (test without going public)"
         type: boolean
         default: false
+      slot:
+        description: "Scheduler slot (errors/news1/news2/weekly), set by the Cloudflare timer; runs once per day"
+        default: ""
 
 permissions:
   contents: write
@@ -70,11 +73,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" != "schedule" ]; then
+          slot="${{ inputs.slot }}"
+          if [ "${{ github.event_name }}" != "schedule" ] && [ -z "$slot" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"; echo "manual run"; exit 0
           fi
           h=$((10#$(date -u +%H))); dow=$(date -u +%u); day=$(date -u +%F)
-          if [ "$dow" = 7 ] && [ $h -ge 9 ] && [ $h -le 10 ]; then slot=weekly; mode=weekly
+          case "$slot" in
+            errors) mode=errors ;; news1|news2) mode=auto ;; weekly) mode=weekly ;;
+            "") ;;
+            *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown slot '$slot'"; exit 0 ;;
+          esac
+          if [ -n "$slot" ]; then :
+          elif [ "$dow" = 7 ] && [ $h -ge 9 ] && [ $h -le 10 ]; then slot=weekly; mode=weekly
           elif [ $h -ge 11 ] && [ $h -le 14 ]; then slot=errors; mode=errors
           elif [ $h -ge 15 ] && [ $h -le 19 ]; then slot=news1; mode=auto
           elif [ $h -ge 20 ] && [ $h -le 23 ]; then slot=news2; mode=auto
@@ -150,7 +160,7 @@ jobs:
         id: pick
         run: |
           mode="${{ inputs.mode }}"
-          [ -z "$mode" ] && mode="${{ needs.gate.outputs.mode }}"
+          if [ -n "${{ inputs.slot }}" ] || [ -z "$mode" ]; then mode="${{ needs.gate.outputs.mode }}"; fi
           [ -z "$mode" ] && mode=auto
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           count="${{ inputs.count }}"
