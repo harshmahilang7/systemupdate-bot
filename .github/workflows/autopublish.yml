@@ -34,6 +34,10 @@ on:
         description: "Dry run (write previews only, publish nothing)"
         type: boolean
         default: false
+      draft_only:
+        description: "Save as WordPress draft even if every check passes (test without going public)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -111,7 +115,9 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           count="${{ inputs.count }}"
           echo "count=${count:-${{ vars.ARTICLES_PER_RUN || '1' }}}" >> "$GITHUB_OUTPUT"
-          [ "${{ inputs.dry_run }}" = "true" ] && echo "extra=--dry-run" >> "$GITHUB_OUTPUT" || echo "extra=" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.dry_run }}" = "true" ]; then echo "extra=--dry-run" >> "$GITHUB_OUTPUT"
+          elif [ "${{ inputs.draft_only }}" = "true" ]; then echo "extra=--draft-only" >> "$GITHUB_OUTPUT"
+          else echo "extra=" >> "$GITHUB_OUTPUT"; fi
 
       - name: Run
         run: |
@@ -143,7 +149,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save history
-        if: always() && steps.pick.outcome == 'success' && steps.pick.outputs.extra == ''
+        if: always() && steps.pick.outcome == 'success' && !contains(steps.pick.outputs.extra, 'dry-run')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
