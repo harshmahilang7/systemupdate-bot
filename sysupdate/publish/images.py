@@ -439,7 +439,10 @@ Look carefully, then return JSON:
   "off_topic": true/false,               // true ONLY if the main subject is clearly unrelated to the
                                          // brief; small missing details are fine
   "problems": ["short description of each problem"]}}
-The image is always one single photograph: do not report collages, panels, split images or aspect ratio."""
+The image is always one single photograph: do not report collages, panels, split images or aspect ratio.
+Zoom in on device bezels, the area under a screen, keyboards and lids: even tiny made-up letters there
+count as readable_text. A row of app icons (a dock or taskbar) that looks like a specific operating
+system counts as logo_or_brand."""
 
 _LAYOUT_CLAIM = re.compile(r"collage|panel|split|composite|stacked|16:9|aspect|single frame|wide frame", re.I)
 
