@@ -10,6 +10,14 @@ from ..research.demand import suggest
 from ..research.screen import screen
 
 
+def _out_of_quota(r) -> bool:
+    """True when Groq's free daily allowance is used up: stop this run, the next one retries."""
+    if any("daily limit reached" in str(x) for x in (r.reasons or [])):
+        log.get().info("Groq daily limit reached on all keys: stopping this run (next scheduled run will retry).")
+        return True
+    return False
+
+
 def find_stories(pipe, limit: int = 30):
     cfg = pipe.cfg
     items, _ = collect(pipe.opts.region, cfg.research.get("max_age_hours", 72))
@@ -41,6 +49,8 @@ def run_auto(pipe, count: int):
         if produced >= count:
             break
         r = pipe.from_story(st)
+        if _out_of_quota(r):
+            break
         if r.status in ("published", "draft", "preview"):
             produced += 1
 
@@ -68,6 +78,8 @@ def run_errors(pipe, count: int):
             continue
         r = pipe.from_topic(t["topic"], platform=t.get("platform", "windows"), label="fix", news=False,
                             article_type="howto")
+        if _out_of_quota(r):
+            break
         if r.status in ("published", "draft", "preview"):
             done += 1
     if done == 0:

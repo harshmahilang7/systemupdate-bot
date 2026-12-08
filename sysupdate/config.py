@@ -34,6 +34,7 @@ class Config:
     wp_app_password: str = ""
     groq_keys: list = field(default_factory=list)
     groq_model: str = "openai/gpt-oss-120b"
+    groq_light_model: str = "openai/gpt-oss-20b"   # reading sources / screening (own quota)
     writer: str = "groq"
     anthropic_key: str = ""
     anthropic_base_url: str = ""
@@ -114,6 +115,7 @@ def load(root: Path = ROOT) -> Config:
         wp_app_password=os.getenv("WP_APP_PASSWORD", "").strip(),
         groq_keys=[k.strip() for k in os.getenv("GROQ_API_KEYS", "").split(",") if k.strip()],
         groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip(),
+        groq_light_model=os.getenv("GROQ_LIGHT_MODEL", "openai/gpt-oss-20b").strip(),
         writer=writer,
         anthropic_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
         anthropic_base_url=os.getenv("ANTHROPIC_BASE_URL", "").strip(),

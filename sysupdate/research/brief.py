@@ -208,7 +208,7 @@ def extract_facts(llm, src: Source, topic: str, questions=None):
                  + "\n".join(f"  * {q}" for q in questions))
     user = f"Topic: {topic}\nSource: {src.site} ({src.url})\n\nARTICLE TEXT:\n{src.text}"
     try:
-        data = llm.json(FACT_SYSTEM.replace("{focus}", focus), user, max_tokens=2500)
+        data = llm.json(FACT_SYSTEM.replace("{focus}", focus), user, max_tokens=2500, role="light")
     except Exception as e:
         log.get().info(f"    Fact extraction failed for {src.site}: {e}")
         return []

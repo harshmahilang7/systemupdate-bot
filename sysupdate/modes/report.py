@@ -12,7 +12,7 @@ def write_report(pipe) -> str:
         f"# Run {pipe.run_id} ({pipe.mode})",
         "",
         f"Finished {datetime.now():%Y-%m-%d %H:%M}. "
-        + ", ".join(f"{v} {k}" for k, v in s["counts"].items()) + f". Model calls: {s['llm_calls']}.",
+        + ", ".join(f"{v} {k}" for k, v in s["counts"].items()) + f". Model calls: {s['llm_calls']}, tokens: {s.get('tokens', 0):,}.",
         "",
         "| Status | Article | Type | SEO | Words | Sources | Link / reasons |",
         "|---|---|---|---|---|---|---|",

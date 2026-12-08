@@ -96,7 +96,7 @@ def screen(items, llm, batch_size: int = 60, allow_rumors: bool = False, region:
         batch = kept[start:start + batch_size]
         lines = "\n".join(f"{n}. [{it.site}] {it.title} | {it.summary[:140]}" for n, it in enumerate(batch))
         try:
-            data = llm.json(SYSTEM, lines, max_tokens=4000)
+            data = llm.json(SYSTEM, lines, max_tokens=4000, role="light")
             labels = {int(d["id"]): d for d in data.get("items", []) if "id" in d}
         except Exception as e:
             logger.info(f"  Screening model call failed ({e}); keeping official sources only for this batch")

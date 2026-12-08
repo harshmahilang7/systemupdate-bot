@@ -189,3 +189,44 @@ def test_cloudflare_provider(monkeypatch, tmp_path):
     assert "cloudflare" in images.available_providers(type("C", (), {"images": {"provider": "gflow",
                                                                                   "fallback": ["cloudflare"]},
                                                                       "gflow_cmd": "/nope"})())
+
+
+def test_groq_daily_limit_skips_waiting(monkeypatch):
+    """A per-day 429 must mark the key as done and fall back / stop without sleeping."""
+    import types
+    import groq
+    from sysupdate import llm as llm_mod
+
+    class Resp:
+        status_code = 429
+        headers = {"retry-after": "3000"}
+        request = None
+
+    def boom(*a, **k):
+        raise groq.RateLimitError("Rate limit reached ... tokens per day (TPD): Limit 200000", response=Resp(),
+                                  body=None)
+
+    calls = []
+
+    class FakeGroq:
+        def __init__(self, api_key, max_retries=0):
+            self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self.create))
+        def create(self, model, **k):
+            calls.append(model)
+            if model == "big":
+                boom()
+            msg = types.SimpleNamespace(content="ok")
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)], usage=None)
+
+    monkeypatch.setattr(groq, "Groq", FakeGroq)
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: (_ for _ in ()).throw(AssertionError("slept")))
+    cfg = types.SimpleNamespace(groq_keys=["k1", "k2"], groq_model="big", groq_light_model="small",
+                                writer="groq", critic="groq")
+    client = llm_mod.LLM(cfg)
+    assert client.complete("s", "u", role="light") == "ok"                      # light model works
+    try:
+        client.complete("s", "u", role="writer")
+        raise AssertionError("expected DailyLimit")
+    except llm_mod.DailyLimit as e:
+        assert "daily limit reached" in str(e)
+    assert calls.count("big") == 2                                               # each key tried once

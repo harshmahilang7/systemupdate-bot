@@ -44,6 +44,10 @@ class LLMError(Exception):
     pass
 
 
+class DailyLimit(LLMError):
+    """Every key has used its free daily allowance for this model; retrying today is pointless."""
+
+
 class LLM:
     MAX_ATTEMPTS = 6
 
@@ -53,6 +57,7 @@ class LLM:
         self._key_index = 0
         self.calls = 0
         self.tokens = 0
+        self._day_out = {}          # model -> keys that hit their daily limit in this run
 
     # ------------------------------------------------------------------ public
 
@@ -66,7 +71,11 @@ class LLM:
         elif role == "critic" and self.cfg.critic == "claude":
             text = self._claude(system, user, max(max_tokens, 16000), model=self.cfg.critic_model, effort="high")
         else:
-            text = self._groq(system, user, max_tokens, temperature, json_mode, model=model)
+            if role == "light" and not model:
+                # reading sources, screening headlines, planning: the smaller model has its own quota
+                model = self.cfg.groq_light_model or None
+            text = self._groq(system, user, max_tokens, temperature, json_mode, model=model,
+                              fallback=self.cfg.groq_model if role == "light" else None)
         return clean_text(text)
 
     def json(self, system: str, user: str, *, max_tokens: int = 1500,
@@ -121,14 +130,29 @@ class LLM:
 
     # ------------------------------------------------------------------ groq
 
-    def _groq(self, system, user, max_tokens, temperature, json_mode, model=None):
+    def _groq(self, system, user, max_tokens, temperature, json_mode, model=None, fallback=None):
         model = model or self.cfg.groq_model
+        keys = self.cfg.groq_keys
+        if not keys:
+            raise LLMError("No Groq API keys configured (GROQ_API_KEYS).")
+        if len(self._day_out.get(model, ())) >= len(keys):
+            if fallback and fallback != model:
+                return self._groq(system, user, max_tokens, temperature, json_mode, model=fallback)
+            raise DailyLimit(f"Groq daily limit reached for {model} on all {len(keys)} key(s)")
+        try:
+            return self._groq_once(system, user, max_tokens, temperature, json_mode, model)
+        except DailyLimit:
+            if fallback and fallback != model:
+                self.log.info(f"    {model} daily limit reached; using {fallback}")
+                return self._groq(system, user, max_tokens, temperature, json_mode, model=fallback)
+            raise
+
+    def _groq_once(self, system, user, max_tokens, temperature, json_mode, model):
         from groq import Groq
         import groq
 
         keys = self.cfg.groq_keys
-        if not keys:
-            raise LLMError("No Groq API keys configured (GROQ_API_KEYS).")
+        out = self._day_out.setdefault(model, set())
 
         extra = {}
         if model.startswith("openai/gpt-oss"):
@@ -138,6 +162,10 @@ class LLM:
 
         last_error = None
         for attempt in range(self.MAX_ATTEMPTS):
+            if len(out) >= len(keys):
+                raise DailyLimit(f"Groq daily limit reached for {model} on all {len(keys)} key(s)")
+            while keys[self._key_index % len(keys)] in out:
+                self._key_index += 1
             key = keys[self._key_index % len(keys)]
             try:
                 resp = Groq(api_key=key, max_retries=0).chat.completions.create(
@@ -158,6 +186,11 @@ class LLM:
                 max_tokens = int(max_tokens * 1.5)  # reasoning may have used the budget
             except groq.RateLimitError as e:
                 last_error = "rate limit"
+                if _is_daily(e):                 # per-day cap: this key is done for today, don't wait
+                    out.add(key)
+                    self.log.info(f"    Groq key {keys.index(key) + 1}: daily limit for {model} reached")
+                    self._key_index += 1
+                    continue
                 self._key_index += 1
                 if (attempt + 1) % len(keys) == 0:  # every key is limited: wait as told
                     wait = _retry_after(e, default=20)
@@ -219,6 +252,18 @@ class LLM:
         if resp.stop_reason == "refusal":
             raise LLMError("Claude declined the request (refusal)")
         return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+
+
+def _is_daily(err) -> bool:
+    """Groq says 'tokens per day (TPD)' / 'requests per day (RPD)', or asks for a wait of many minutes."""
+    text = str(err)
+    if re.search(r"per day|\bTPD\b|\bRPD\b", text, re.I):
+        return True
+    try:
+        value = err.response.headers.get("retry-after")
+        return bool(value) and float(value) > 600
+    except Exception:
+        return False
 
 
 def _retry_after(err, default: int) -> int:
