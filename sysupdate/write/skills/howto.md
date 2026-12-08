@@ -17,6 +17,17 @@ Structure (headings must be specific to this problem; do not reuse these labels 
    reset that can delete files comes last, with a clear data-loss warning.
 7. How to avoid it next time (short, only if the facts support it).
 
+Order of fixes: always start with what is safest and needs no typing, then go deeper.
+For a Windows Update error when Windows still starts, use this order unless the facts say otherwise:
+restart and retry > the Windows Update troubleshooter (Settings > System > Troubleshoot > Other
+troubleshooters) > free up disk space > pause and resume updates > reset Windows Update components
+(stop the services, rename SoftwareDistribution and catroot2) > `DISM /Online /Cleanup-Image
+/RestoreHealth` then `sfc /scannow` from an elevated Command Prompt inside Windows > install the
+update by hand from the Microsoft Update Catalog > in-place repair upgrade. The "Quick fix" line names
+the troubleshooter or a restart, never DISM.
+Keep "Windows starts" and "Windows won't start" fixes in separate sections. Never mention recovery,
+WinRE or installation media in a section that uses `/Online` commands.
+
 If the device can't start (boot loop, stuck at the logo, automatic repair, blue screen at startup):
 - Open with a warning to find the BitLocker recovery key first (aka.ms/myrecoverykey or the
   Microsoft account page), because recovery tools and BIOS changes may ask for it.

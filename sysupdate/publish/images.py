@@ -34,7 +34,8 @@ STYLE = ("Photorealistic editorial photograph for a technology news site, natura
          "multiple panels). Absolutely no text, no letters, no numbers, "
          "no logos, no brand marks, no watermarks, no readable screens or app interfaces.")
 STRICT = (" Keep any screen dark or showing only soft abstract color. Plain unbranded devices. "
-          "Simple composition with one clear subject.")
+          "Simple composition with one clear subject. Camera angle from the side or above, so no screen, "
+          "bezel or lid faces the camera.")
 
 SCENES = {
     "windows": "a modern unbranded laptop on a wooden desk", "android": "a modern unbranded smartphone held in a hand",
@@ -46,11 +47,13 @@ SCENES = {
     "general": "a laptop and a smartphone on a desk",
 }
 ROLES = [
-    ("hero", "Hero image for a news article about {topic}. Show {scene}, mood: {mood}."),
-    ("concept", "Conceptual image about {topic}: a realistic visual metaphor (light trails, layered glass, "
-                "gears or a shield), in the style of {scene}."),
-    ("context", "Realistic scene of a person using {scene} to deal with {topic}; face not visible, "
-                "focus on hands and device."),
+    ("hero", "Hero image for an article about {topic}: {scene}, shot from a low side angle or from above so "
+             "the screen is seen edge-on or out of frame, mood: {mood}."),
+    ("concept", "Close-up detail photo for an article about {topic}: a real everyday object from the scene "
+                "(the side of a laptop with a USB drive, a cable, a router's lights, a phone lying face down), "
+                "shallow depth of field, {scene} softly blurred behind."),
+    ("context", "Realistic scene of a person dealing with {topic}: close-up of hands on {scene}, the screen in "
+                "the far background, heavily blurred bokeh; face not visible."),
 ]
 MOODS = {"howto": "calm problem-solving", "news": "timely and informative", "explainer": "clear and curious",
          "comparison": "balanced, two devices side by side", "roundup": "organized and bright",
@@ -85,9 +88,15 @@ Prompt rules (an image model will draw exactly what you write):
   "a thin laptop", "a graphics card", "a server rack". Image models invent fake products when given
   names, and readers spot them.
 - Never ask for screens with readable content, text, logos, charts or UI. Screens are dark or glow softly.
+  Prefer angles where the screen faces away or is seen from the side; never a straight-on monitor with a
+  bezel, taskbar or dock in view (the image model writes fake letters there).
 - No faces; hands are fine. No famous people. No weapons or gore.
-- hero: the main subject of the story. concept: a visual metaphor for the topic. context: a person
-  dealing with the situation in daily life.
+- Always a real photograph of real objects: never abstract art, patterns, tiles, light trails or 3D shapes.
+- Composition that works (the image model cannot draw clean screens or bezels): low side angle, top-down
+  flat lay, or close-up with shallow depth of field where any screen is far behind and heavily blurred.
+- hero: the main subject of the story, framed as above. concept: a close-up of one real object tied to
+  the topic (a USB drive, a cable, a router, a phone lying face down). context: close-up of hands dealing
+  with the situation, screen blurred in the background.
 Alt rules: describe what the image shows in plain words (8-16 words), and connect it to the topic
 (e.g. "Hands holding a smartphone while a software update installs"). Alt text MAY name the product
 from the article title when the image plausibly illustrates it."""
@@ -225,7 +234,8 @@ def _cloudflare(cfg, prompt: str, raw_path: str):
         r = requests.post(url, headers={"Authorization": f"Bearer {token}"},
                           json={"prompt": ("Wide shot from a slight distance, the whole subject fully visible "
                                            "and centered vertically, nothing cut off. " + prompt +
-                                           " Plain unbranded surfaces with no lettering anywhere. Shallow depth "
+                                           " Plain unbranded surfaces with no lettering anywhere; edge-to-edge "
+                                           "screens with no bezel logo and no taskbar. Shallow depth "
                                            "of field: keyboards, bezels and small parts softly out of focus.")[:2000], "steps": int(cfg.images.get("flux_steps", 8))}, timeout=120)
     except requests.RequestException as e:
         return None, f"Cloudflare request failed: {str(e)[:150]}"
@@ -449,10 +459,13 @@ Look carefully, then return JSON:
   "deformed": true/false,                // extra or melted fingers, warped device shapes, broken geometry
   "off_topic": true/false,               // true ONLY if the main subject is clearly unrelated to the
                                          // brief; small missing details are fine
+  "not_a_photo": true/false,             // abstract art, patterns, tiles or shapes instead of a realistic
+                                         // photo of real objects
   "problems": ["short description of each problem"]}}
 The image is always one single photograph: do not report collages, panels, split images or aspect ratio.
-Zoom in on device bezels, the area under a screen, keyboards and lids: even tiny made-up letters there
-count as readable_text. A row of app icons (a dock or taskbar) that looks like a specific operating
+Zoom in on device bezels, the area under a screen, lids, stands and screens: even tiny made-up letters
+there count as readable_text. Keyboards: ordinary single-letter key legends are fine and never count;
+only whole made-up words printed on keys count. A row of app icons (a dock or taskbar) that looks like a specific operating
 system counts as logo_or_brand."""
 
 _LAYOUT_CLAIM = re.compile(r"collage|panel|split|composite|stacked|16:9|aspect|single frame|wide frame", re.I)
@@ -475,10 +488,52 @@ def vision_check(llm, path: str, prompt: str):
             problems.append(label)
     if data.get("off_topic") is True:
         problems.append("off topic")
+    if data.get("not_a_photo") is True:
+        problems.append("abstract, not a photo")
     notes = [str(x) for x in data.get("problems") or [] if not _LAYOUT_CLAIM.search(str(x))]
     if problems and notes:
         problems.append("; ".join(notes[:2])[:160])
+    if not problems:                                   # second look: zoomed centre, where fake letters hide
+        problems += _zoom_text_check(llm, path)
     return problems
+
+
+ZOOM_PROMPT = """This is a zoomed-in crop of a photo. Look very closely at every surface: monitor and
+laptop bezels, the strip under a screen, keyboards, stands, boxes, screen contents and taskbars.
+Return JSON: {"letters": true/false, "what": "where you see them"}
+letters = true if you can see ANY letters, words, numbers, brand names or logo marks, even tiny, blurry
+or made-up ones (like "KI", "VWLL") on bezels, lids, stands, boxes, screens or taskbars.
+Keyboards: ordinary single-letter key legends are fine; only whole made-up words on keys count."""
+
+
+def _zoom_text_check(llm, path: str) -> list:
+    """FLUX hides small fake brand letters on bezels; a 2x zoom of the centre makes them visible."""
+    from PIL import Image
+    tmp = path + ".zoom.jpg"
+    try:
+        im = Image.open(path).convert("RGB")
+        w, h = im.size
+        crop = im.crop((int(w * 0.2), int(h * 0.3), int(w * 0.8), int(h * 0.95)))
+        crop.resize((crop.width * 2, crop.height * 2), Image.LANCZOS).save(tmp, quality=92)
+        data = llm.vision_json(ZOOM_PROMPT, tmp)
+    except Exception as e:
+        log.get().info(f"    Zoom check unavailable: {str(e)[:100]}")
+        return []
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    what = str(data.get("what") or "")
+    if data.get("letters") is True and not _ONLY_KEYS(what):
+        return [f"readable text (zoom): {what[:100]}"]
+    return []
+
+
+def _ONLY_KEYS(what: str) -> bool:
+    """The model reports ordinary key legends despite being told not to: those are fine."""
+    return bool(re.search(r"\bkey(?:s|board| legends?)\b", what, re.I)) and not re.search(
+        r"bezel|screen|display|lid|logo|brand|taskbar|dock|stand|box|label|sticker|word", what, re.I)
 
 
 # ---------------------------------------------------------------------------- main entry

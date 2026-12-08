@@ -89,7 +89,7 @@
     "quality": "low",
     "crop_edge": 0.13,
     "vision_check": true,
-    "attempts": 2,
+    "attempts": 3,
     "require_for_live": true,
     "flux_steps": 8,
     "card_fallback": true

@@ -230,3 +230,30 @@ def test_groq_daily_limit_skips_waiting(monkeypatch):
     except llm_mod.DailyLimit as e:
         assert "daily limit reached" in str(e)
     assert calls.count("big") == 2                                               # each key tried once
+
+
+def test_vision_zoom_catches_bezel_letters_and_abstract(tmp_path):
+    from PIL import Image
+    from sysupdate.publish import images
+    p = tmp_path / "x.jpg"
+    Image.new("RGB", (1600, 900), (60, 80, 120)).save(p)
+
+    class V:
+        def __init__(self, first, zoom):
+            self.first, self.zoom, self.calls = first, zoom, 0
+        def vision_json(self, prompt, path):
+            self.calls += 1
+            return self.zoom if "zoomed-in crop" in prompt else self.first
+
+    v = V({}, {"letters": True, "what": "KI on the bezel"})
+    assert any("zoom" in x for x in images.vision_check(v, str(p), "a monitor")) and v.calls == 2
+    assert not (tmp_path / "x.jpg.zoom.jpg").exists()
+    v = V({"not_a_photo": True}, {"letters": False})
+    assert images.vision_check(v, str(p), "x") == ["abstract, not a photo"] and v.calls == 1
+    assert images.vision_check(V({}, {"letters": False}), str(p), "x") == []
+
+
+def test_zoom_ignores_plain_key_legends():
+    from sysupdate.publish.images import _ONLY_KEYS
+    assert _ONLY_KEYS("Single letter key legends like A, S, D on the keyboard keys")
+    assert not _ONLY_KEYS("a small brand logo on the bottom bezel, plus keyboard keys")
