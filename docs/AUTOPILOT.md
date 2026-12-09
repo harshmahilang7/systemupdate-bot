@@ -1,4 +1,4 @@
-# Autopilot setup (GitHub Actions + Google Flow images)
+# Autopilot setup (GitHub Actions + Cloudflare Flux images)
 
 The workflow `.github/workflows/autopublish.yml` runs the bot by itself:
 
@@ -34,12 +34,13 @@ Secrets:
 - `WP_USER` - WordPress username
 - `WP_APP_PASSWORD` - WordPress application password (Users > Profile > Application Passwords)
 - `GROQ_API_KEYS` - comma-separated Groq keys
+- `CF_ACCOUNT_ID` and `CF_API_TOKEN` - Cloudflare Workers AI credentials for Flux images
 
 Variables (optional):
-- `RUNNER` = `self-hosted` to run on your PC (needed for Flow images, see step 3)
+- `RUNNER` = `self-hosted` to run on your PC (optional; enables Google Flow as a fallback)
 - `GFLOW_PROFILE` - your gflow profile name, if not the default
 - `ARTICLES_PER_RUN` - default 2
-- `REQUIRE_IMAGES` = `false` to allow live posts without images (only for cloud runs)
+- `REQUIRE_IMAGES` = keep enabled so a post without a passing image stays a draft
 
 ## 2a. Optional Cloudflare timer
 
@@ -57,11 +58,14 @@ To enable the Worker:
 Never paste the token into chat or commit it to the repository. The Worker currently expects a
 fine-grained token; it does not use GitHub App credentials.
 
-## 3. Images need your PC (self-hosted runner)
+## 3. Images use Cloudflare Flux (no PC needed)
 
-gflow-cli makes images with your own Google Flow account, through your signed-in Chrome profile.
-GitHub's cloud machines don't have that login, and Google blocks sign-ins from data centers.
-So the job that makes images must run on your PC:
+The default image provider is Cloudflare Workers AI (Flux.2), including the featured image.
+The workflow uses the `CF_ACCOUNT_ID` and `CF_API_TOKEN` repository secrets, so image generation
+runs on GitHub's hosted runner without your PC or a Google Flow login. If no generated image passes
+the quality checks, the article remains a draft.
+
+Google Flow is only an optional fallback. To use it:
 
 1. Sign in to Flow once (opens Chrome):
    `C:\Users\harsh\.local\bin\gflow.exe auth login --browser chrome`
@@ -71,11 +75,8 @@ So the job that makes images must run on your PC:
    account (not as a service under another account), so it sees your gflow profile.
 3. Set the variable `RUNNER` = `self-hosted`.
 
-The PC must be on at the scheduled times. If it is off, the run waits in the queue and starts when
-the runner comes back online.
-
-Without a self-hosted runner the workflow runs on GitHub's servers: articles are written and
-checked as usual, but no images are made, so they stay drafts unless `REQUIRE_IMAGES=false`.
+The PC must be on at scheduled times when using the self-hosted runner. Cloudflare Flux remains the
+primary image provider.
 
 ## 4. Test on the local copy first
 

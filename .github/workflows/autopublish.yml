@@ -1,12 +1,10 @@
 # System Update autopilot: research, write, check and publish on a schedule.
 #
 # Runner choice (repository Settings > Secrets and variables > Actions > Variables):
-#   RUNNER = self-hosted     -> runs on your own PC (needed for Google Flow images: gflow uses
-#                               your signed-in Chrome profile, which GitHub's servers don't have)
-#   RUNNER not set           -> runs on GitHub's ubuntu-latest (no Flow images; set the variable
-#                               REQUIRE_IMAGES=false if articles may go live without images there)
+#   RUNNER = self-hosted     -> runs on your own PC (optional Google Flow image fallback)
+#   RUNNER not set           -> runs on GitHub's ubuntu-latest; Cloudflare Workers AI makes images
 #
-# Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS
+# Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS, CF_ACCOUNT_ID, CF_API_TOKEN
 # Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 1), REQUIRE_IMAGES
 # About 3 articles a day: 1 fix guide + up to 2 news-driven. Keep it low; Google penalises scaled content.
 #

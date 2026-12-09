@@ -91,8 +91,8 @@ rely only on one unofficial site). Sites that block bots (e.g. Neowin) are skipp
 - A "Related guides" section links to related posts and to the category page.
 - Images (`publish/images.py`): the model plans 3 images (hero, concept, in-use scene) from the
   article. Brand and model names are removed from every prompt, because image models invent fake
-  products when asked for an "iPhone 18 Pro". Images are made with Google Flow through gflow-cli
-  (Nano Banana 2; no credits, daily quota), Higgsfield as fallback. Each image is cropped at the
+  products when asked for an "iPhone 18 Pro". Images are made with Cloudflare Workers AI (FLUX.2),
+  with Google Flow and Higgsfield as fallbacks when available. Each image is cropped at the
   right/bottom edge (removes the generator's mark), cut to 1600x900, then checked: Python (size,
   blank, blurry, duplicate) and the Groq vision model (`GROQ_VISION_MODEL`, default
   qwen/qwen3.8-27b: no readable text, logos, watermarks, invented products or deformed hands).

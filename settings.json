@@ -80,9 +80,9 @@
   "images": {
     "enabled": true,
     "per_article": 3,
-    "provider": "gflow",
+    "provider": "cloudflare",
     "fallback": [
-      "cloudflare",
+      "gflow",
       "higgsfield"
     ],
     "gflow_model": "nano2",
@@ -90,7 +90,7 @@
     "crop_edge": 0.13,
     "vision_check": true,
     "attempts": 3,
-    "hero_provider": "leonardo",
+    "hero_provider": "cloudflare",
     "leonardo_model": "phoenix",
     "require_for_live": true,
     "flux_steps": 8,

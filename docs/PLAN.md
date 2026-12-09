@@ -82,10 +82,14 @@ Every run writes a short summary (published / draft / skipped, with reasons) on 
    | Editor review | A second model reads it like an editor |
    | Content quality | Google Quality Rater signals: filler, AI patterns, repetition, information density (score < 65 → draft). Uses claude-seo's `content_quality.py` (MIT) |
 
-7. **Images** (Google Flow, model nano2)
+7. **Images** (Cloudflare Workers AI, FLUX.2)
+   - FLUX.2 generates all three images, including the featured image, on GitHub's hosted runner.
+     Cloudflare credentials are stored as repository Actions secrets; the scheduler Worker is not
+     needed for image generation.
+   - Google Flow and Higgsfield are fallbacks when available.
    - The prompts are cleaned first: no brand names, model names, logos or UI text, so no fake
      phones.
-   - Python crops out the Flow watermark and checks the image is not blank, blurry or a duplicate.
+   - Python checks the image is not blank, blurry or a duplicate.
    - A Groq vision model checks for fake logos, garbled text and impossible devices.
    - Only images that pass get the `systemupdate.in` badge in the bottom-right corner.
    - Each image also carries the IPTC "AI-generated" label (`trainedAlgorithmicMedia`) in its metadata,
@@ -235,10 +239,10 @@ keep the sitemap submitted in Search Console.
    `.gitignore`).
 2. Repo → Settings → Secrets → Actions: add `WP_USER`, `WP_APP_PASSWORD` (a live-site application
    password) and `GROQ_API_KEYS`.
-3. For Google Flow images, the run must happen on **this PC**:
+3. Cloudflare Workers AI generates the default FLUX.2 images on GitHub's hosted runner. To use
+   Google Flow as a fallback, the run must happen on **this PC**:
    - Add a self-hosted runner, and set the variable `RUNNER=self-hosted`.
    - Google's servers don't have your signed-in Flow account.
-   - Without that, set `REQUIRE_IMAGES=false`, or the posts will stay drafts.
 4. First run: Actions → Autopilot → Run workflow → mode `errors`, **Dry run ticked**. Read the report.
 5. Then run once without dry run, check the post on the site, and leave the schedule on.
 6. Only one scheduler may run: if GitHub runs it, don't also run it from Windows Task Scheduler.
