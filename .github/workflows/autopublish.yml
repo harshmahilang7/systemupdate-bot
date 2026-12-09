@@ -1,8 +1,8 @@
 # System Update autopilot: research, write, check and publish on a schedule.
 #
 # Runner choice (repository Settings > Secrets and variables > Actions > Variables):
-#   RUNNER = self-hosted     -> runs on your own PC (optional Google Flow image fallback)
-#   RUNNER not set           -> runs on GitHub's ubuntu-latest; Cloudflare Workers AI makes images
+#   RUNNER = self-hosted     -> runs on your PC (optional Google Flow image provider)
+#   RUNNER not set           -> runs on GitHub's ubuntu-latest; Cloudflare Flux makes images
 #
 # Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS, CF_ACCOUNT_ID, CF_API_TOKEN
 # Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 1), REQUIRE_IMAGES
@@ -72,24 +72,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           slot="${{ inputs.slot }}"
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            schedule="${{ github.event.schedule }}"
-            case "$schedule" in
-              "31 11 * * *"|"41 12 * * *"|"51 13 * * *") slot=errors; mode=errors ;;
-              "7 15 * * *"|"17 16 * * *"|"27 17 * * *") slot=news1; mode=auto ;;
-              "7 20 * * *"|"17 21 * * *"|"27 22 * * *") slot=news2; mode=auto ;;
-              "13 9 * * 0"|"43 10 * * 0") slot=weekly; mode=weekly ;;
-              *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown schedule '$schedule'"; exit 0 ;;
-            esac
-          elif [ -z "$slot" ]; then
+          if [ "${{ github.event_name }}" != "schedule" ] && [ -z "$slot" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"; echo "manual run"; exit 0
-          else
-            case "$slot" in
-              errors) mode=errors ;; news1|news2) mode=auto ;; weekly) mode=weekly ;;
-              *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown slot '$slot'"; exit 0 ;;
-            esac
           fi
-          day=$(date -u +%F)
+          h=$((10#$(date -u +%H))); dow=$(date -u +%u); day=$(date -u +%F)
+          case "$slot" in
+            errors) mode=errors ;; news1|news2) mode=auto ;; weekly) mode=weekly ;;
+            "") ;;
+            *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown slot '$slot'"; exit 0 ;;
+          esac
+          if [ -n "$slot" ]; then :
+          elif [ "$dow" = 7 ] && [ $h -ge 9 ] && [ $h -le 10 ]; then slot=weekly; mode=weekly
+          elif [ $h -ge 11 ] && [ $h -le 14 ]; then slot=errors; mode=errors
+          elif [ $h -ge 15 ] && [ $h -le 19 ]; then slot=news1; mode=auto
+          elif [ $h -ge 20 ] && [ $h -le 23 ]; then slot=news2; mode=auto
+          else echo "go=false" >> "$GITHUB_OUTPUT"; echo "outside every slot"; exit 0; fi
           key="$day $slot"
           done_list="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/slots.txt?ref=bot-state" 2>/dev/null || true)"
@@ -137,7 +134,7 @@ jobs:
 
       - name: Check secrets
         run: |
-          for v in WP_USER WP_APP_PASSWORD GROQ_API_KEYS; do
+          for v in WP_USER WP_APP_PASSWORD GROQ_API_KEYS CF_ACCOUNT_ID CF_API_TOKEN; do
             if [ -z "${!v}" ]; then echo "::error::Secret $v is not set"; exit 1; fi
           done
 
@@ -146,6 +143,11 @@ jobs:
           if git fetch -q origin bot-state --depth=1 2>/dev/null; then
             git show origin/bot-state:posts.db > posts.db && echo "history restored"
             git show origin/bot-state:slots.txt > slots.txt 2>/dev/null || true
+            if git show origin/bot-state:cloudflare-image-usage.json > cloudflare-image-usage.restore.tmp 2>/dev/null; then
+              mv cloudflare-image-usage.restore.tmp cloudflare-image-usage.json
+            else
+              rm -f cloudflare-image-usage.restore.tmp
+            fi
             # topics found by autocomplete discovery on earlier runs (keeps the longer list)
             if git show origin/bot-state:error_topics.json > topics_prev.json 2>/dev/null; then
               python -c "import json,sys;a=json.load(open('topics_prev.json',encoding='utf-8-sig'));b=json.load(open('data/error_topics.json',encoding='utf-8-sig'));have={t['topic'].lower() for t in b['topics']};b['topics']+=[t for t in a['topics'] if t['topic'].lower() not in have];json.dump(b,open('data/error_topics.json','w',encoding='utf-8'),indent=2,ensure_ascii=False)" && echo "topics merged"
@@ -210,6 +212,7 @@ jobs:
           tmp="$(mktemp -d)"
           [ -f posts.db ] && cp posts.db "$tmp/"
           cp slots.txt "$tmp/"
+          [ -f cloudflare-image-usage.json ] && cp cloudflare-image-usage.json "$tmp/"
           cp data/error_topics.json "$tmp/" 2>/dev/null || true
           cd "$tmp"
           git init -q

@@ -4,8 +4,8 @@
             sanitize() then removes brand and model names: an image model asked for an
             "iPhone 18 Pro" invents a phone that does not exist, which readers notice. Images show
             generic devices and concepts instead; the article text names the product.
-2. Make   - Google Flow through gflow-cli (Nano Banana 2, no credits, daily quota) by default,
-            Higgsfield CLI as a fallback. Set images.provider in settings.json.
+2. Make   - Cloudflare Workers AI (Flux) by default, with a conservative daily neuron budget.
+            Set images.provider in settings.json.
 3. Clean  - a thin strip is cropped from the right and bottom edge (where generators put their
             visible mark), the image is cut to 16:9 and saved at 1600x900 as a fresh JPEG.
 4. Check  - Python: size, not blank, not blurry, not a near-copy of another image.
@@ -18,11 +18,14 @@ If no image passes, the pipeline keeps the article as a draft (images.require_fo
 """
 
 import io
+import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
@@ -220,6 +223,8 @@ def _higgsfield(cfg, prompt: str, raw_path: str):
 CF_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"     # FLUX.2: sharper, native 16:9, ~156 neurons/image
 CF_FALLBACK = "@cf/black-forest-labs/flux-1-schnell"   # square only, ~96 neurons/image
 CF_SIZE = (1536, 864)                                  # multiples of 16; 6 tiles of 512
+CF_DAILY_BUDGET_NEURONS = 8_000                        # reserve 2,000/day for other account usage
+CF_USAGE_FILE = "cloudflare-image-usage.json"
 
 
 def cloudflare_ready() -> bool:
@@ -231,6 +236,84 @@ def _cf_prompt(prompt: str) -> str:
             "nothing cut off. " + prompt + " Plain unbranded surfaces with no lettering anywhere; edge-to-edge "
             "screens with no bezel logo and no taskbar. Shallow depth of field: keyboards, bezels and small "
             "parts softly out of focus.")[:2000]
+
+
+def _cf_neuron_reservation(model: str, cfg) -> int:
+    """Reserve above published per-model estimates before each billable request."""
+    images = cfg.images
+    if "flux-2" in model:
+        w, h = images.get("flux2_size", CF_SIZE)
+        estimate = math.ceil(w / 512) * math.ceil(h / 512) * 26.05
+    elif "flux-1" in model:
+        estimate = 4.8 + 9.6 * int(images.get("flux_steps", 8))
+    elif "phoenix" in model or "lucid-origin" in model:
+        w, h = images.get("leonardo_size", (1024, 576))
+        tiles = math.ceil(w / 512) * math.ceil(h / 512)
+        if "phoenix" in model:
+            estimate = tiles * 530 + int(images.get("leonardo_steps", 25)) * 10
+        else:
+            estimate = tiles * 636 + int(images.get("leonardo_steps", 20)) * 12
+    else:
+        return CF_DAILY_BUDGET_NEURONS
+    return math.ceil(estimate * 1.35)
+
+
+def _cf_usage_state(cfg, logger):
+    path = Path(cfg.root) / CF_USAGE_FILE
+    today = datetime.now(timezone.utc).date().isoformat()
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        state = {}
+    except (OSError, json.JSONDecodeError) as e:
+        logger.info(f"  Cloudflare images skipped: usage ledger cannot be read ({e})")
+        return path, None
+    if not isinstance(state, dict):
+        logger.info("  Cloudflare images skipped: usage ledger has an invalid format")
+        return path, None
+    if state.get("utc_date") != today:
+        state = {"utc_date": today, "reserved_neurons": 0, "blocked": False}
+    used = state.get("reserved_neurons", 0)
+    if type(used) is not int or used < 0:
+        logger.info("  Cloudflare images skipped: usage ledger has an invalid neuron count")
+        return path, None
+    state["blocked"] = state.get("blocked") is True
+    return path, state
+
+
+def _save_cf_usage(path: Path, state, logger) -> bool:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(state), encoding="utf-8")
+        temporary.replace(path)
+    except OSError as e:
+        logger.info(f"  Cloudflare images skipped: usage ledger cannot be saved ({e})")
+        return False
+    return True
+
+
+def _reserve_cf_neurons(cfg, model: str, logger) -> bool:
+    path, state = _cf_usage_state(cfg, logger)
+    if state is None:
+        return False
+    if state["blocked"]:
+        logger.info("  Cloudflare images skipped: the account reached its daily limit earlier today")
+        return False
+    reserve = _cf_neuron_reservation(model, cfg)
+    used = state["reserved_neurons"]
+    if used + reserve > CF_DAILY_BUDGET_NEURONS:
+        logger.info("  Cloudflare images skipped: this bot reached its 8,000-neuron daily budget")
+        return False
+    state["reserved_neurons"] = used + reserve
+    return _save_cf_usage(path, state, logger)
+
+
+def _block_cf_for_today(cfg, logger) -> None:
+    path, state = _cf_usage_state(cfg, logger)
+    if state is not None:
+        state["blocked"] = True
+        _save_cf_usage(path, state, logger)
 
 
 def _cf_call(model: str, cfg, prompt: str):
@@ -253,6 +336,9 @@ def _cloudflare(cfg, prompt: str, raw_path: str):
     models = list(dict.fromkeys([cfg.images.get("cf_model", CF_MODEL), CF_FALLBACK]))
     err = "no model tried"
     for model in models:
+        logger = log.get()
+        if not _reserve_cf_neurons(cfg, model, logger):
+            return None, "Cloudflare daily image budget unavailable"
         try:
             r = _cf_call(model, cfg, prompt)
         except requests.RequestException as e:
@@ -261,6 +347,7 @@ def _cloudflare(cfg, prompt: str, raw_path: str):
         if r.status_code != 200:
             err = f"Cloudflare HTTP {r.status_code} ({model.split('/')[-1]}): {r.text[:150]}"
             if r.status_code == 429 or "daily free allocation" in r.text:
+                _block_cf_for_today(cfg, logger)
                 return None, err                          # account-wide limit: no other model will work
             continue
         try:
@@ -286,6 +373,9 @@ def _leonardo(cfg, prompt: str, raw_path: str, which: str = ""):
     import base64
     which = which or cfg.images.get("leonardo_model", "phoenix")
     model = LEONARDO.get(which, which)
+    logger = log.get()
+    if not _reserve_cf_neurons(cfg, model, logger):
+        return None, "Cloudflare daily image budget unavailable"
     account, token = os.getenv("CF_ACCOUNT_ID", "").strip(), os.getenv("CF_API_TOKEN", "").strip()
     w, h = cfg.images.get("leonardo_size", (1024, 576))
     body = {"prompt": _cf_prompt(prompt), "width": w, "height": h,
@@ -298,6 +388,8 @@ def _leonardo(cfg, prompt: str, raw_path: str, which: str = ""):
     except requests.RequestException as e:
         return None, f"Leonardo request failed: {str(e)[:150]}"
     if r.status_code != 200:
+        if r.status_code == 429 and "daily free allocation" in r.text.lower():
+            _block_cf_for_today(cfg, logger)
         return None, f"Leonardo HTTP {r.status_code}: {r.text[:150]}"
     try:
         if r.headers.get("content-type", "").startswith("image/"):

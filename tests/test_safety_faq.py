@@ -181,7 +181,7 @@ def test_cloudflare_provider(monkeypatch, tmp_path):
     monkeypatch.setenv("CF_ACCOUNT_ID", "acc")
     monkeypatch.setenv("CF_API_TOKEN", "tok")
     monkeypatch.setattr(images.requests, "post", lambda url, **k: seen.update(url=url, k=k) or R())
-    cfg = type("C", (), {"images": {"flux_steps": 8}})()
+    cfg = type("C", (), {"images": {"flux_steps": 8}, "root": tmp_path})()
     path, err = images._cloudflare(cfg, "a laptop on a desk", str(tmp_path / "raw.jpg"))
     assert err is None and "flux-2-klein-4b" in seen["url"]                     # FLUX.2 first, multipart
     assert seen["k"]["files"]["width"] == (None, "1536") and "prompt" in seen["k"]["files"]
@@ -196,11 +196,39 @@ def test_cloudflare_provider(monkeypatch, tmp_path):
     monkeypatch.setattr(images.requests, "post", lambda url, **k: urls.append(url) or Quota())
     cfg.images.pop("cf_model")
     assert images._cloudflare(cfg, "x", str(tmp_path / "r.jpg"))[0] is None and len(urls) == 1
+    assert images._cloudflare(cfg, "x", str(tmp_path / "r2.jpg"))[0] is None and len(urls) == 1
     images.clean_image(path, str(tmp_path / "out.jpg"), crop=0.0)
     assert Image.open(tmp_path / "out.jpg").size == (1600, 900)
     assert "cloudflare" in images.available_providers(type("C", (), {"images": {"provider": "gflow",
                                                                                   "fallback": ["cloudflare"]},
                                                                       "gflow_cmd": "/nope"})())
+
+
+def test_cloudflare_budget_reserves_neurons_before_request(monkeypatch, tmp_path):
+    import base64, io
+    from PIL import Image
+    from sysupdate.publish import images
+    buf = io.BytesIO()
+    Image.new("RGB", (1024, 1024), (90, 120, 160)).save(buf, "JPEG")
+
+    class Response:
+        status_code = 200
+        text = ""
+        def json(self):
+            return {"result": {"image": base64.b64encode(buf.getvalue()).decode()}}
+
+    calls = []
+    monkeypatch.setenv("CF_ACCOUNT_ID", "acc")
+    monkeypatch.setenv("CF_API_TOKEN", "tok")
+    monkeypatch.setattr(images, "CF_DAILY_BUDGET_NEURONS", 212)
+    monkeypatch.setattr(images.requests, "post", lambda url, **kwargs: calls.append(url) or Response())
+    cfg = type("C", (), {"images": {}, "root": tmp_path})()
+
+    assert images._cloudflare(cfg, "a laptop", str(tmp_path / "first.jpg"))[0]
+    assert images._cloudflare(cfg, "a phone", str(tmp_path / "second.jpg"))[0] is None
+    assert len(calls) == 1
+    state = __import__("json").loads((tmp_path / images.CF_USAGE_FILE).read_text(encoding="utf-8"))
+    assert state["reserved_neurons"] == 212
 
 
 def test_groq_daily_limit_skips_waiting(monkeypatch):

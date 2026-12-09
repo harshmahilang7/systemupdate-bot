@@ -34,49 +34,28 @@ Secrets:
 - `WP_USER` - WordPress username
 - `WP_APP_PASSWORD` - WordPress application password (Users > Profile > Application Passwords)
 - `GROQ_API_KEYS` - comma-separated Groq keys
-- `CF_ACCOUNT_ID` and `CF_API_TOKEN` - Cloudflare Workers AI credentials for Flux images
+- `CF_ACCOUNT_ID` and `CF_API_TOKEN` - Cloudflare Workers AI credentials; token needs Account > Workers AI > Read
 
 Variables (optional):
-- `RUNNER` = `self-hosted` to run on your PC (optional; enables Google Flow as a fallback)
+- `RUNNER` = `self-hosted` to run on your PC (optional; Cloudflare images run on GitHub-hosted runners)
 - `GFLOW_PROFILE` - your gflow profile name, if not the default
-- `ARTICLES_PER_RUN` - default 2
-- `REQUIRE_IMAGES` = keep enabled so a post without a passing image stays a draft
+- `ARTICLES_PER_RUN` - default 1
 
-## 2a. Optional Cloudflare timer
+## 3. Free Cloudflare image budget
 
-GitHub's scheduled workflow works without a personal access token. The Cloudflare Worker is an
-independent backup clock; it needs a GitHub token so it can dispatch the workflow.
+Cloudflare Workers AI includes 10,000 free Neurons per account per day, resetting at 00:00 UTC.
+Flux is configured for three images per article. The bot reserves a conservative amount per request
+and stops at 8,000 estimated Neurons per UTC day; that ledger is persisted on `bot-state` between
+scheduled runs. This leaves 2,000 Neurons of the free account quota for other use.
 
-To enable the Worker:
+The 10,000-Neuron allowance is shared across the Cloudflare account. Other Workers AI usage can
+consume it; if Cloudflare reports the account-wide limit is already reached, the bot stops further
+image requests for that UTC day and uses a title card instead. Check Cloudflare's Workers AI usage
+dashboard if this happens. A title card does not bypass the article's SEO or editorial checks;
+articles that fail those checks remain drafts.
 
-1. Create a fine-grained personal access token for **only** `harshmahilang7/systemupdate-bot`,
-   with the repository **Actions: Read and write** permission.
-2. Deploy `cloudflare/trigger-worker.js` with `cloudflare/wrangler.toml` to your Cloudflare account.
-3. In the Worker settings, add `GH_TOKEN` as a secret. The `GH_REPO` variable is already set in
-   `wrangler.toml`.
-
-Never paste the token into chat or commit it to the repository. The Worker currently expects a
-fine-grained token; it does not use GitHub App credentials.
-
-## 3. Images use Cloudflare Flux (no PC needed)
-
-The default image provider is Cloudflare Workers AI (Flux.2), including the featured image.
-The workflow uses the `CF_ACCOUNT_ID` and `CF_API_TOKEN` repository secrets, so image generation
-runs on GitHub's hosted runner without your PC or a Google Flow login. If no generated image passes
-the quality checks, the article remains a draft.
-
-Google Flow is only an optional fallback. To use it:
-
-1. Sign in to Flow once (opens Chrome):
-   `C:\Users\harsh\.local\bin\gflow.exe auth login --browser chrome`
-   Check: `gflow auth status` must say you are signed in to Flow.
-2. Repository > Settings > Actions > Runners > New self-hosted runner > Windows. Follow the
-   commands GitHub shows (download, `config.cmd`). Run it with `run.cmd` under your own Windows
-   account (not as a service under another account), so it sees your gflow profile.
-3. Set the variable `RUNNER` = `self-hosted`.
-
-The PC must be on at scheduled times when using the self-hosted runner. Cloudflare Flux remains the
-primary image provider.
+Google Flow is an optional alternative. It needs a self-hosted runner on your PC, signed in to
+Flow, with `RUNNER=self-hosted`; the PC must be on at scheduled times.
 
 ## 4. Test on the local copy first
 

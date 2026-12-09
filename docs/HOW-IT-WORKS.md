@@ -89,15 +89,17 @@ rely only on one unofficial site). Sites that block bots (e.g. Neowin) are skipp
   If this stops working, turn on **Rank Math > General Settings > Others > Headless CMS Support**.
 - Category comes from the fixed map in `settings.json` (no new categories are created).
 - A "Related guides" section links to related posts and to the category page.
-- Images (`publish/images.py`): the model plans 3 images (hero, concept, in-use scene) from the
+- Images (`publish/images.py`): the model plans up to three images (hero, concept, context) from the
   article. Brand and model names are removed from every prompt, because image models invent fake
-  products when asked for an "iPhone 18 Pro". Images are made with Cloudflare Workers AI (FLUX.2),
-  with Google Flow and Higgsfield as fallbacks when available. Each image is cropped at the
-  right/bottom edge (removes the generator's mark), cut to 1600x900, then checked: Python (size,
+  products when asked for an "iPhone 18 Pro". Images are made with Cloudflare Workers AI (Flux 2).
+  A persisted 8,000-neuron daily bot budget leaves 2,000 of Cloudflare's free 10,000-neuron account
+  allowance unused. Each image is cut to 1600x900, then checked: Python (size,
   blank, blurry, duplicate) and the Groq vision model (`GROQ_VISION_MODEL`, default
   qwen/qwen3.8-27b: no readable text, logos, watermarks, invented products or deformed hands).
-  A failed image is regenerated once with a stricter prompt. Passing images get the
-  "systemupdate.in" badge bottom-right. No passing image = the article stays a draft.
+  Failed images can be regenerated with a stricter prompt; if the daily budget or Cloudflare's
+  shared account limit is reached, the bot stops image requests and uses a title card instead.
+  Passing photos get the "systemupdate.in" badge bottom-right. Article publication still depends
+  on all editorial and SEO checks.
 - Web Story: for live articles with images, a 7-slide Web Story is published using the article's
   images (no extra image cost).
 - Search engines: Rank Math's Instant Indexing module can notify Bing (IndexNow) on publish.

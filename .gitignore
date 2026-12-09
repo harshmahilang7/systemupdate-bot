@@ -30,6 +30,7 @@ archive/
 # Database
 posts.db
 posts.db.bak
+cloudflare-image-usage.json
 
 # WordPress backups and images (never commit)
 wordpress backup/
