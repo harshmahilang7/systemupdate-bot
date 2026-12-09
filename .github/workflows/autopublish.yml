@@ -74,21 +74,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           slot="${{ inputs.slot }}"
-          if [ "${{ github.event_name }}" != "schedule" ] && [ -z "$slot" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            schedule="${{ github.event.schedule }}"
+            case "$schedule" in
+              "31 11 * * *"|"41 12 * * *"|"51 13 * * *") slot=errors; mode=errors ;;
+              "7 15 * * *"|"17 16 * * *"|"27 17 * * *") slot=news1; mode=auto ;;
+              "7 20 * * *"|"17 21 * * *"|"27 22 * * *") slot=news2; mode=auto ;;
+              "13 9 * * 0"|"43 10 * * 0") slot=weekly; mode=weekly ;;
+              *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown schedule '$schedule'"; exit 0 ;;
+            esac
+          elif [ -z "$slot" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"; echo "manual run"; exit 0
+          else
+            case "$slot" in
+              errors) mode=errors ;; news1|news2) mode=auto ;; weekly) mode=weekly ;;
+              *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown slot '$slot'"; exit 0 ;;
+            esac
           fi
-          h=$((10#$(date -u +%H))); dow=$(date -u +%u); day=$(date -u +%F)
-          case "$slot" in
-            errors) mode=errors ;; news1|news2) mode=auto ;; weekly) mode=weekly ;;
-            "") ;;
-            *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown slot '$slot'"; exit 0 ;;
-          esac
-          if [ -n "$slot" ]; then :
-          elif [ "$dow" = 7 ] && [ $h -ge 9 ] && [ $h -le 10 ]; then slot=weekly; mode=weekly
-          elif [ $h -ge 11 ] && [ $h -le 14 ]; then slot=errors; mode=errors
-          elif [ $h -ge 15 ] && [ $h -le 19 ]; then slot=news1; mode=auto
-          elif [ $h -ge 20 ] && [ $h -le 23 ]; then slot=news2; mode=auto
-          else echo "go=false" >> "$GITHUB_OUTPUT"; echo "outside every slot"; exit 0; fi
+          day=$(date -u +%F)
           key="$day $slot"
           done_list="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/contents/slots.txt?ref=bot-state" 2>/dev/null || true)"
