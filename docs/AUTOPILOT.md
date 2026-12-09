@@ -41,6 +41,22 @@ Variables (optional):
 - `ARTICLES_PER_RUN` - default 2
 - `REQUIRE_IMAGES` = `false` to allow live posts without images (only for cloud runs)
 
+## 2a. Optional Cloudflare timer
+
+GitHub's scheduled workflow works without a personal access token. The Cloudflare Worker is an
+independent backup clock; it needs a GitHub token so it can dispatch the workflow.
+
+To enable the Worker:
+
+1. Create a fine-grained personal access token for **only** `harshmahilang7/systemupdate-bot`,
+   with the repository **Actions: Read and write** permission.
+2. Deploy `cloudflare/trigger-worker.js` with `cloudflare/wrangler.toml` to your Cloudflare account.
+3. In the Worker settings, add `GH_TOKEN` as a secret. The `GH_REPO` variable is already set in
+   `wrangler.toml`.
+
+Never paste the token into chat or commit it to the repository. The Worker currently expects a
+fine-grained token; it does not use GitHub App credentials.
+
 ## 3. Images need your PC (self-hosted runner)
 
 gflow-cli makes images with your own Google Flow account, through your signed-in Chrome profile.
