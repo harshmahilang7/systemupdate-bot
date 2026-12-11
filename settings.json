@@ -102,5 +102,9 @@
     "enabled": true,
     "policy_path": "/editorial-policy/",
     "report_path": "/corrections-policy/"
+  },
+  "telegram": {
+    "enabled": true,
+    "chat_id": "-1003940676601"
   }
 }

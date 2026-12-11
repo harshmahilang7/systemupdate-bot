@@ -297,3 +297,37 @@ def test_zoom_ignores_plain_key_legends():
     from sysupdate.publish.images import _ONLY_KEYS
     assert _ONLY_KEYS("Single letter key legends like A, S, D on the keyboard keys")
     assert not _ONLY_KEYS("a small brand logo on the bottom bezel, plus keyboard keys")
+
+
+def test_telegram_share_skips_without_token_and_posts_with_token(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from sysupdate.publish import telegram
+
+    cfg = SimpleNamespace(telegram={"enabled": True, "chat_id": "-1003940676601"})
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    assert telegram.share_post(cfg, title="Test Post", url="https://systemupdate.in/test/") is False
+
+    calls = []
+
+    class Resp:
+        ok = True
+        status_code = 200
+        text = "{}"
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return Resp()
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "dummy-token")
+    monkeypatch.setattr(telegram.requests, "post", fake_post)
+    img = tmp_path / "hero.jpg"
+    img.write_bytes(b"fakejpg")
+    assert telegram.share_post(cfg, title="A & B", url="https://systemupdate.in/a/",
+                               summary="Quick summary", image_path=str(img)) is True
+    assert calls[-1][0].endswith("/sendPhoto")
+    assert calls[-1][1]["data"]["chat_id"] == "-1003940676601"
+    assert "A &amp; B" in calls[-1][1]["data"]["caption"]
+
+    assert telegram.share_post(cfg, title="No Image", url="https://systemupdate.in/b/") is True
+    assert calls[-1][0].endswith("/sendMessage")
+    assert calls[-1][1]["json"]["chat_id"] == "-1003940676601"

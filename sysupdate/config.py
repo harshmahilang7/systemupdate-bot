@@ -30,6 +30,7 @@ class Config:
     images: dict
     webstory: dict
     trust: dict = field(default_factory=dict)   # 'how we made this' box
+    telegram: dict = field(default_factory=dict)
     wp_user: str = ""
     wp_app_password: str = ""
     groq_keys: list = field(default_factory=list)
@@ -111,6 +112,7 @@ def load(root: Path = ROOT) -> Config:
         images=images,
         webstory=s.get("webstory", {}),
         trust=s.get("trust", {}),
+        telegram=s.get("telegram", {}),
         wp_user=os.getenv("WP_USER", "").strip(),
         wp_app_password=os.getenv("WP_APP_PASSWORD", "").strip(),
         groq_keys=[k.strip() for k in os.getenv("GROQ_API_KEYS", "").split(",") if k.strip()],

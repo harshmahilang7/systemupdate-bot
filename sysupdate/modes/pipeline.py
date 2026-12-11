@@ -281,7 +281,7 @@ class Pipeline:
     def _publish(self, res, brief, outline, article, md, html, article_type, status, passed, reasons,
                  seo_result, update_wp_id):
         cat = self.cfg.category(outline["category"])
-        media = []
+        media, hero_path = [], ""
         if self.opts.images and update_wp_id is None:
             summary = " ".join(f.text for f in brief.facts[:6])
             for img in images_mod.generate_images(self.cfg, title=outline["title"], topic=outline["focus_keyword"],
@@ -290,6 +290,8 @@ class Pipeline:
                                                   rumor=getattr(brief, "rumor", False)):
                 try:
                     media.append({**self.wp.upload_media(img["path"], alt=img["alt"]), "role": img["role"]})
+                    if not hero_path and img.get("role") == "hero":
+                        hero_path = img["path"]
                 except WordPressError as e:
                     self.log.info(f"    Image upload failed: {str(e)[:150]}")
             needs_image = self.cfg.images.get("enabled", True) and self.cfg.images.get("require_for_live", True)
@@ -355,6 +357,12 @@ class Pipeline:
                                            "post_images": media,
                                            **({"published_at": post.get("date_gmt")} if live else {})})
             self.store.mark_sources(record["sources"], db_id)
+
+        if live and update_wp_id is None and res.url:
+            from ..publish import telegram as telegram_mod
+            telegram_mod.share_post(self.cfg, title=outline["title"], url=res.url,
+                                    summary=outline.get("meta_description", ""),
+                                    image_path=hero_path, logger=self.log)
 
         if live and self.opts.webstory and media:
             from ..publish.webstory import publish_story
