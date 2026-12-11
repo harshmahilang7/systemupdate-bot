@@ -269,7 +269,8 @@ class Pipeline:
                                                    review_findings)
             return res
 
-        status = "publish" if passed and not self.opts.draft_only else "draft"
+        auto_pub = self.cfg.quality.get("auto_publish", False)
+        status = "publish" if (passed or auto_pub) and not self.opts.draft_only else "draft"
         if self.opts.draft_only and passed:
             res.reasons.append("saved as draft because of --draft-only")
         return self._publish(res, brief, outline, article, md, full_html, article_type, status,

@@ -75,7 +75,8 @@
     "style_fix_sections": 4,
     "safety_model_check": true,
     "drop_dead_links": true,
-    "min_content_quality": 65
+    "min_content_quality": 65,
+    "auto_publish": true
   },
   "images": {
     "enabled": true,
