@@ -223,7 +223,7 @@ def _higgsfield(cfg, prompt: str, raw_path: str):
 CF_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"     # FLUX.2: sharper, native 16:9, ~156 neurons/image
 CF_FALLBACK = "@cf/black-forest-labs/flux-1-schnell"   # square only, ~96 neurons/image
 CF_SIZE = (1536, 864)                                  # multiples of 16; 6 tiles of 512
-CF_DAILY_BUDGET_NEURONS = 8_000                        # reserve 2,000/day for other account usage
+CF_DAILY_BUDGET_NEURONS = 9_000                        # reserve 1,000/day for other account usage
 CF_USAGE_FILE = "cloudflare-image-usage.json"
 
 
@@ -303,7 +303,7 @@ def _reserve_cf_neurons(cfg, model: str, logger) -> bool:
     reserve = _cf_neuron_reservation(model, cfg)
     used = state["reserved_neurons"]
     if used + reserve > CF_DAILY_BUDGET_NEURONS:
-        logger.info("  Cloudflare images skipped: this bot reached its 8,000-neuron daily budget")
+        logger.info(f"  Cloudflare images skipped: this bot reached its {CF_DAILY_BUDGET_NEURONS:,}-neuron daily budget")
         return False
     state["reserved_neurons"] = used + reserve
     return _save_cf_usage(path, state, logger)
@@ -452,7 +452,7 @@ def clean_image(raw_path: str, out_path: str, crop: float = 0.13, size=(1600, 90
             nh = int(w / target)
             im = im.crop((0, (h - nh) // 2, w, (h - nh) // 2 + nh))
         im = im.resize(size, Image.LANCZOS)
-        im.save(out_path, "JPEG", quality=88, optimize=True, progressive=True)
+        im.save(out_path, "JPEG", quality=95, optimize=True, progressive=True)
     return out_path
 
 
@@ -545,16 +545,14 @@ def title_card(title: str, platform: str, article_type: str, out_path: str, size
         y += line_h
     y += 40
     d.rectangle((cx - 80, y, cx + 80, y + 8), fill=accent)
-    brand = "systemupdate.in"
-    bf = _font(34)
-    d.text((cx - d.textlength(brand, font=bf) / 2, h - 78), brand, font=bf, fill=(235, 240, 250))
-    im.save(out_path, "JPEG", quality=90, optimize=True, progressive=True)
+    im.save(out_path, "JPEG", quality=94, optimize=True, progressive=True)
+    add_badge(out_path, ai=False)
     return out_path
 
 
 def add_badge(path: str, text: str = "systemupdate.in", ai: bool = True):
-    """White 'systemupdate.in' on a dark rounded pill, bottom-right, plus (for AI images) the IPTC
-    AI-generated label."""
+    """White 'systemupdate.in' on a dark rounded pill in the bottom-right corner, plus (for AI images)
+    the IPTC AI-generated label."""
     from PIL import Image, ImageDraw
     with Image.open(path) as im:
         im = im.convert("RGBA")
@@ -563,13 +561,12 @@ def add_badge(path: str, text: str = "systemupdate.in", ai: bool = True):
         font = _font(max(18, im.width // 46))
         box = d.textbbox((0, 0), text, font=font)
         tw, th = box[2] - box[0], box[3] - box[1]
-        pad_x, pad_y, margin = int(th * 0.9), int(th * 0.55), max(16, im.width // 64)
-        # inset from the right so it survives the theme's 3:2 / 4:3 thumbnail crops (up to 12.5% per side)
-        x1, y1 = im.width - max(margin, int(im.width * 0.13)), im.height - margin
+        pad_x, pad_y, margin = int(th * 0.9), int(th * 0.55), max(24, im.width // 50)
+        x1, y1 = im.width - margin, im.height - margin
         x0, y0 = x1 - tw - 2 * pad_x, y1 - th - 2 * pad_y
-        d.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) // 2, fill=(10, 14, 22, 150))
-        d.text((x0 + pad_x - box[0], y0 + pad_y - box[1]), text, font=font, fill=(255, 255, 255, 240))
-        Image.alpha_composite(im, layer).convert("RGB").save(path, "JPEG", quality=88, optimize=True,
+        d.rounded_rectangle((x0, y0, x1, y1), radius=(y1 - y0) // 2, fill=(10, 14, 22, 185))
+        d.text((x0 + pad_x - box[0], y0 + pad_y - box[1]), text, font=font, fill=(255, 255, 255, 245))
+        Image.alpha_composite(im, layer).convert("RGB").save(path, "JPEG", quality=94, optimize=True,
                                                              progressive=True,
                                                              **({"xmp": ai_label_xmp(text)} if ai else {}))
     return path

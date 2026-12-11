@@ -79,7 +79,7 @@
   },
   "images": {
     "enabled": true,
-    "per_article": 3,
+    "per_article": 2,
     "provider": "cloudflare",
     "fallback": [],
     "gflow_model": "nano2",
@@ -87,8 +87,9 @@
     "crop_edge": 0.13,
     "vision_check": true,
     "attempts": 3,
-    "hero_provider": "cloudflare",
+    "hero_provider": "leonardo",
     "leonardo_model": "phoenix",
+    "leonardo_steps": 20,
     "require_for_live": true,
     "flux_steps": 8,
     "card_fallback": true

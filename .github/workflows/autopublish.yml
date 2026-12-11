@@ -5,8 +5,8 @@
 #   RUNNER not set           -> runs on GitHub's ubuntu-latest; Cloudflare Flux makes images
 #
 # Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS, CF_ACCOUNT_ID, CF_API_TOKEN
-# Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 1), REQUIRE_IMAGES
-# About 3 articles a day: 1 fix guide + up to 2 news-driven. Keep it low; Google penalises scaled content.
+# Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 2), REQUIRE_IMAGES
+# About 3-5 articles a day: 1 fix guide + up to 4 news-driven. Keep it focused; Google penalises scaled content.
 #
 # History (posts.db, used to avoid duplicate articles) is kept on the 'bot-state' branch.
 
@@ -169,7 +169,7 @@ jobs:
           [ -z "$mode" ] && mode=auto
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
           count="${{ inputs.count }}"
-          echo "count=${count:-${{ vars.ARTICLES_PER_RUN || '1' }}}" >> "$GITHUB_OUTPUT"
+          echo "count=${count:-${{ vars.ARTICLES_PER_RUN || '2' }}}" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.dry_run }}" = "true" ]; then echo "extra=--dry-run" >> "$GITHUB_OUTPUT"
           elif [ "${{ inputs.draft_only }}" = "true" ]; then echo "extra=--draft-only" >> "$GITHUB_OUTPUT"
           else echo "extra=" >> "$GITHUB_OUTPUT"; fi
