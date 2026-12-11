@@ -223,7 +223,7 @@ def _higgsfield(cfg, prompt: str, raw_path: str):
 CF_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"     # FLUX.2: sharper, native 16:9, ~156 neurons/image
 CF_FALLBACK = "@cf/black-forest-labs/flux-1-schnell"   # square only, ~96 neurons/image
 CF_SIZE = (1536, 864)                                  # multiples of 16; 6 tiles of 512
-CF_DAILY_BUDGET_NEURONS = 9_000                        # reserve 1,000/day for other account usage
+CF_DAILY_BUDGET_NEURONS = 9_200                        # reserve 800/day for other account usage
 CF_USAGE_FILE = "cloudflare-image-usage.json"
 
 

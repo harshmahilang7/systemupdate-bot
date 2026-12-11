@@ -79,7 +79,7 @@
   },
   "images": {
     "enabled": true,
-    "per_article": 2,
+    "per_article": 3,
     "provider": "cloudflare",
     "fallback": [],
     "gflow_model": "nano2",
