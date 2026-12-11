@@ -50,13 +50,13 @@ SCENES = {
     "general": "a laptop and a smartphone on a desk",
 }
 ROLES = [
-    ("hero", "Hero image for an article about {topic}: {scene}, shot from a low side angle or from above so "
-             "the screen is seen edge-on or out of frame, mood: {mood}."),
-    ("concept", "Close-up detail photo for an article about {topic}: a real everyday object from the scene "
-                "(the side of a laptop with a USB drive, a cable, a router's lights, a phone lying face down), "
-                "shallow depth of field, {scene} softly blurred behind."),
-    ("context", "Realistic scene of a person dealing with {topic}: close-up of hands on {scene}, the screen in "
-                "the far background, heavily blurred bokeh; face not visible."),
+    ("hero", "Hero image for an article about {topic}: {scene}, wide-angle shot showing the complete device "
+             "cleanly centered on the desk with space around it (do not crop the device edges), mood: {mood}."),
+    ("concept", "Clean editorial photo for an article about {topic}: a complete everyday tech setup "
+                "(a laptop beside a router or desk lamp on a wooden desk), shallow depth of field, "
+                "{scene} softly blurred behind."),
+    ("context", "Realistic modern workspace scene for {topic}: a complete laptop and smartphone on a clean "
+                "desk with soft natural window light, no cropped devices, no hands or faces."),
 ]
 MOODS = {"howto": "calm problem-solving", "news": "timely and informative", "explainer": "clear and curious",
          "comparison": "balanced, two devices side by side", "roundup": "organized and bright",
@@ -93,13 +93,10 @@ Prompt rules (an image model will draw exactly what you write):
 - Never ask for screens with readable content, text, logos, charts or UI. Screens are dark or glow softly.
   Prefer angles where the screen faces away or is seen from the side; never a straight-on monitor with a
   bezel, taskbar or dock in view (the image model writes fake letters there).
-- No faces; hands are fine. No famous people. No weapons or gore.
+- No faces or close-up hands; keep devices complete and centered inside the frame (never crop off half a laptop). No famous people. No weapons or gore.
 - Always a real photograph of real objects: never abstract art, patterns, tiles, light trails or 3D shapes.
-- Composition that works (the image model cannot draw clean screens or bezels): low side angle, top-down
-  flat lay, or close-up with shallow depth of field where any screen is far behind and heavily blurred.
-- hero: the main subject of the story, framed as above. concept: a close-up of one real object tied to
-  the topic (a USB drive, a cable, a router, a phone lying face down). context: close-up of hands dealing
-  with the situation, screen blurred in the background.
+- Composition that works: wide or medium-wide desk shot showing the full device cleanly with breathing room around all edges, screen dark or softly blurred.
+- hero: the complete main device on a clean desk, framed with margin on all sides. concept: a clean secondary tech object (router, desk lamp, tablet) on a desk. context: a tidy workspace with a complete laptop and smartphone in natural light.
 Alt rules: describe what the image shows in plain words (8-16 words), and connect it to the topic
 (e.g. "Hands holding a smartphone while a software update installs"). Alt text MAY name the product
 from the article title when the image plausibly illustrates it."""
@@ -607,7 +604,7 @@ Look carefully, then return JSON:
   "watermark": true/false,               // a generator mark, sparkle icon, signature or stamp
   "invented_product": true/false,        // a device that looks like a specific real product but wrong
                                          // (e.g. a phone with an impossible camera layout or fake logo)
-  "deformed": true/false,                // extra or melted fingers, warped device shapes, broken geometry
+  "deformed": true/false,                // extra or melted fingers, warped or half-cut-off/cropped device shapes, broken geometry
   "off_topic": true/false,               // true ONLY if the main subject is clearly unrelated to the
                                          // brief; small missing details are fine
   "not_a_photo": true/false,             // abstract art, patterns, tiles or shapes instead of a realistic

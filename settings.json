@@ -67,7 +67,7 @@
     "max_shingle_overlap": 0.08,
     "max_copied_run_words": 12,
     "review": true,
-    "review_fix_rounds": 1,
+    "review_fix_rounds": 2,
     "review_block_on": [
       "certain"
     ],
