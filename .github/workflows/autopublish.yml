@@ -131,9 +131,24 @@ jobs:
           python-version: "3.12"
 
       - name: Install
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GFLOW_ENC_KEY: ${{ secrets.GFLOW_ENC_KEY }}
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y -qq fonts-dejavu-core >/dev/null || true; fi
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y -qq fonts-dejavu-core xvfb >/dev/null || true; fi
           python -m pip install --disable-pip-version-check -q -r requirements.txt
+          if [ "$RUNNER_OS" = "Linux" ] && [ -n "$GFLOW_ENC_KEY" ]; then
+            python -m pip install --disable-pip-version-check -q gflow-cli
+            wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+            sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null || true
+            rm -f google-chrome-stable_current_amd64.deb
+            playwright install chromium --with-deps >/dev/null || true
+            mkdir -p ~/.local/share/gflow-cli
+            gh release download gflow-session -p gflow_linux.tgz.enc -D /tmp
+            openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
+            tar -xzf /tmp/gflow_linux.tgz -C ~/.local/share/gflow-cli
+            rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
+          fi
 
       - name: Check secrets
         run: |
@@ -177,16 +192,23 @@ jobs:
 
       - name: Run
         run: |
+          run_py() {
+            if [ "$RUNNER_OS" = "Linux" ] && [ -n "${{ secrets.GFLOW_ENC_KEY }}" ]; then
+              xvfb-run -a python "$@"
+            else
+              python "$@"
+            fi
+          }
           case "${{ steps.pick.outputs.mode }}" in
-            auto)     python run.py auto --count "${{ steps.pick.outputs.count }}" ${{ steps.pick.outputs.extra }} ;;
-            errors)   python run.py errors --count 1 ${{ steps.pick.outputs.extra }} ;;
-            seo-fix)  python run.py seo-fix --apply --limit 40 ;;
-            faq-convert) python run.py faq-convert --apply ;;
-            discover) python run.py discover --save ;;
-            audit)    python run.py audit ;;
-            research) python run.py research --count 10 ;;
-            weekly)   python run.py seo-fix --apply --limit 40; python run.py discover --save
-                      python run.py refresh --count 2 --older-than 90; python run.py audit ;;
+            auto)     run_py run.py auto --count "${{ steps.pick.outputs.count }}" ${{ steps.pick.outputs.extra }} ;;
+            errors)   run_py run.py errors --count 1 ${{ steps.pick.outputs.extra }} ;;
+            seo-fix)  run_py run.py seo-fix --apply --limit 40 ;;
+            faq-convert) run_py run.py faq-convert --apply ;;
+            discover) run_py run.py discover --save ;;
+            audit)    run_py run.py audit ;;
+            research) run_py run.py research --count 10 ;;
+            weekly)   run_py run.py seo-fix --apply --limit 40; run_py run.py discover --save
+                      run_py run.py refresh --count 2 --older-than 90; run_py run.py audit ;;
           esac
 
       - name: Summary
