@@ -752,8 +752,16 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
             if not problems:
                 add_badge(final)
                 hashes.append(dhash(final))
+                model_tag = (
+                    cfg.images.get("gflow_model", "nano2")
+                    if used == "gflow"
+                    else cfg.images.get("cloudflare_model", "flux-2-klein-4b")
+                    if used == "cloudflare"
+                    else used
+                )
+                logger.info(f"    Image '{plan['role']}' accepted: provider={used} model={model_tag}")
                 results.append({"path": final, "role": plan["role"], "alt": plan["alt"][:125], "provider": used,
-                                "checks": "python+vision" if vis is not None else "python"})
+                                "model": model_tag, "checks": "python+vision" if vis is not None else "python"})
                 break
             logger.info(f"    Image '{plan['role']}' rejected (attempt {attempt + 1}): {'; '.join(problems)[:200]}")
             prompt = plan["prompt"] + STRICT
@@ -761,7 +769,11 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
                 os.remove(final)
             except OSError:
                 pass
-    logger.info(f"  Images: {len(results)}/{len(plans)} passed checks")
+    breakdown = ", ".join(
+        f"{k}:{sum(1 for r in results if r['provider'] == k)}"
+        for k in dict.fromkeys(r["provider"] for r in results)
+    )
+    logger.info(f"  Images: {len(results)}/{len(plans)} passed checks [{breakdown or 'none'}]")
     if not any(r["role"] == "hero" for r in results):
         results = card_only("no generated hero photo passed") + results
     return results
