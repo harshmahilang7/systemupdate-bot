@@ -1,0 +1,49 @@
+name: Flow & CF Smoke Test (System Update)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install gflow-cli, Chrome & test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb >/dev/null
+          wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null || true
+          rm -f google-chrome-stable_current_amd64.deb
+          pip install --no-cache-dir -q gflow-cli>=0.120.0 playwright>=1.48.0 requests
+          playwright install chromium --with-deps >/dev/null || playwright install chromium
+
+      - name: Test Cloudflare Flux primary image check
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          python -c "import os, requests; r = requests.post(f'https://api.cloudflare.com/client/v4/accounts/{os.environ[\"CF_ACCOUNT_ID\"]}/ai/run/@cf/black-forest-labs/flux-2-klein-4b', headers={'Authorization': f'Bearer {os.environ[\"CF_API_TOKEN\"]}'}, json={'prompt':'modern laptop on wooden desk, 16:9', 'num_steps':4}, timeout=60); r.raise_for_status(); img = r.json()['result']['image']; print('CF_FLUX_OK b64_len=', len(img))"
+
+      - name: Restore, hydrate & test Google Flow 0-credit fallback
+        env:
+          GH_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN || github.token }}
+          GFLOW_ENC_KEY: ${{ secrets.GFLOW_ENC_KEY }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO || 'harshmahilang7/gflow-hub' }}
+        run: |
+          gh release download gflow-session --repo "$GFLOW_HUB_REPO" -p gflow_linux.tgz.enc -D /tmp
+          mkdir -p "$HOME/.local/share/gflow-cli"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in /tmp/gflow_linux.tgz.enc -out /tmp/gflow_linux.tgz -pass env:GFLOW_ENC_KEY
+          tar -xzf /tmp/gflow_linux.tgz -C "$HOME/.local/share/gflow-cli"
+          rm -f /tmp/gflow_linux.tgz.enc /tmp/gflow_linux.tgz
+          python -c "import json, pathlib; from playwright.sync_api import sync_playwright; root = pathlib.Path.home()/'.local/share/gflow-cli'; prof = root/'profile_mahilangharsh4'; st = json.loads((prof/'portable_state.json').read_text()); [((prof/x).unlink(missing_ok=True)) for x in ('Local State','Last Version','Last Browser','Default/Cookies','Default/Cookies-journal','Default/Cookies-wal','Default/Network/Cookies','Default/Network/Cookies-journal','Default/Network/Cookies-wal')]; (prof/'.gflow_browser_strategy').write_text('chrome'); valid=[{**({'expires':float(c['expires'])} if c.get('expires') and float(c['expires'])>0 else {}),**({k:bool(c[k]) for k in ('httpOnly','secure') if k in c}),**({'sameSite':c['sameSite']} if c.get('sameSite') in ('Strict','Lax','None') else {}),'name':str(c['name']),'value':str(c['value']),'domain':str(c['domain']),'path':str(c.get('path') or '/')} for c in (st.get('cookies') or [])]; pw=sync_playwright().start(); ctx=pw.chromium.launch_persistent_context(user_data_dir=str(prof),headless=True,channel='chrome',args=['--password-store=basic','--disable-blink-features=AutomationControlled','--disable-dev-shm-usage']); ctx.add_cookies(valid); print('Hydrated:', len(ctx.cookies())); ctx.close(); pw.stop()"
+          gflow auth status --profile mahilangharsh4 || true
+          xvfb-run -a gflow image t2i "clean wooden desk with thin aluminium laptop, 16:9 landscape" \
+            --profile mahilangharsh4 --model nano2 --aspect 16:9 --out-file /tmp/smoke_sysupdate.png --json
+          ls -lh /tmp/smoke_sysupdate.png
