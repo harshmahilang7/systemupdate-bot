@@ -21,9 +21,12 @@ import io
 import json
 import math
 import os
+import random
 import re
 import shutil
 import subprocess
+import sys
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -172,20 +175,100 @@ def higgsfield_path() -> str:
     return os.getenv("HIGGSFIELD_CMD") or shutil.which("higgsfield") or shutil.which("higgsfield.cmd") or ""
 
 
+_GFLOW_WAF_BLOCKED = False
+_GFLOW_LAST_CALL_TS = 0.0
+_GFLOW_PROJECT_CACHE: dict[str, str] = {}
+_GFLOW_WAF_TOKENS = ("WafRejectionError", "PUBLIC_ERROR_UNUSUAL_ACTIVITY", "account-safety")
+
+
+def _gflow_has_display() -> bool:
+    return sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _gflow_env() -> dict[str, str]:
+    env = {
+        **os.environ,
+        "GFLOW_CLI_EXIT_CODES": "2",
+        "GFLOW_CLI_WIRE_READS": "1",
+        "PYTHONIOENCODING": "utf-8",
+    }
+    env.setdefault("GFLOW_CLI_JITTER_RANGE", "10-30")
+    if _gflow_has_display():
+        env["GFLOW_CLI_BROWSER_VISIBILITY"] = "headed"
+    return env
+
+
+def _gflow_vis_args() -> list[str]:
+    return ["--browser-visibility", "headed"] if _gflow_has_display() else []
+
+
+def _mark_gflow_waf_hit() -> None:
+    global _GFLOW_WAF_BLOCKED
+    _GFLOW_WAF_BLOCKED = True
+    try:
+        marker = Path("/tmp/gflow_waf_hit")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("waf_403\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _pick_gflow_project(cmd: str, profile: str, env: dict[str, str]) -> str:
+    key = profile or "default"
+    if key in _GFLOW_PROJECT_CACHE:
+        return _GFLOW_PROJECT_CACHE[key]
+    pid = ""
+    try:
+        lst_args = [cmd, "project", "list", "--limit", "5", "--json"]
+        if profile:
+            lst_args.extend(["--profile", profile])
+        res = subprocess.run(lst_args, capture_output=True, text=True, timeout=20, env=env,
+                             encoding="utf-8", errors="replace")
+        if res.returncode == 0 and res.stdout:
+            data = json.loads(res.stdout)
+            for pr in data.get("projects") or []:
+                cand = str(pr.get("project_id") or "").strip()
+                if cand:
+                    pid = cand
+                    break
+    except Exception:
+        pass
+    _GFLOW_PROJECT_CACHE[key] = pid
+    return pid
+
+
 def _gflow(cfg, prompt: str, raw_path: str):
+    global _GFLOW_LAST_CALL_TS
+    if _GFLOW_WAF_BLOCKED:
+        return None, "gflow paused after WAF refusal (cooldown active)"
     cmd = gflow_path(cfg)
     if not cmd:
         return None, "gflow-cli not found (install: uv tool install gflow-cli)"
+    if _GFLOW_LAST_CALL_TS > 0:
+        elapsed = time.monotonic() - _GFLOW_LAST_CALL_TS
+        gap = random.uniform(8.0, 14.0)
+        if elapsed < gap:
+            time.sleep(gap - elapsed)
+    env = _gflow_env()
+    vis_args = _gflow_vis_args()
+    project_id = _pick_gflow_project(cmd, cfg.gflow_profile, env)
     args = [cmd, "image", "t2i", prompt, "--aspect", "16:9", "--model", cfg.images.get("gflow_model", "nano2"),
-            "--count", "1", "--out-file", raw_path, "--json"]
+            "--count", "1", *vis_args, "--out-file", raw_path, "--json"]
     if cfg.gflow_profile:
         args += ["--profile", cfg.gflow_profile]
-    env = {**os.environ, "GFLOW_CLI_EXIT_CODES": "2", "PYTHONIOENCODING": "utf-8"}
+    if project_id:
+        args += ["--project", project_id]
     try:
         res = subprocess.run(args, capture_output=True, text=True, timeout=600, env=env,
                              encoding="utf-8", errors="replace")
     except (subprocess.TimeoutExpired, OSError) as e:
         return None, f"gflow: {e}"
+    finally:
+        _GFLOW_LAST_CALL_TS = time.monotonic()
+    combined = (res.stdout or "") + "\n" + (res.stderr or "")
+    if res.returncode == 10 or any(tok in combined for tok in _GFLOW_WAF_TOKENS):
+        _mark_gflow_waf_hit()
+        return None, "gflow WAF refusal (paused cleanly for cooldown)"
     if res.returncode == 3:
         return None, "gflow: not signed in to Google Flow (run: gflow auth login)"
     if res.returncode != 0 or not Path(raw_path).exists():

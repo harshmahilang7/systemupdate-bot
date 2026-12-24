@@ -197,7 +197,7 @@ jobs:
         run: |
           run_py() {
             if [ "$RUNNER_OS" = "Linux" ] && [ -n "${{ secrets.GFLOW_ENC_KEY }}" ]; then
-              xvfb-run -a python "$@"
+              xvfb-run -a env GFLOW_CLI_BROWSER_VISIBILITY=headed GFLOW_CLI_JITTER_RANGE=10-30 python "$@"
             else
               python "$@"
             fi
