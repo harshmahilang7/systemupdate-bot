@@ -29,7 +29,7 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
-          python -c "import os, requests; r = requests.post(f'https://api.cloudflare.com/client/v4/accounts/{os.environ[\"CF_ACCOUNT_ID\"]}/ai/run/@cf/black-forest-labs/flux-2-klein-4b', headers={'Authorization': f'Bearer {os.environ[\"CF_API_TOKEN\"]}'}, json={'prompt':'modern laptop on wooden desk, 16:9', 'num_steps':4}, timeout=60); r.raise_for_status(); img = r.json()['result']['image']; print('CF_FLUX_OK b64_len=', len(img))"
+          python -c "import os, requests; r = requests.post(f'https://api.cloudflare.com/client/v4/accounts/{os.environ[\"CF_ACCOUNT_ID\"]}/ai/run/@cf/black-forest-labs/flux-2-klein-4b', headers={'Authorization': f'Bearer {os.environ[\"CF_API_TOKEN\"]}'}, files={'prompt': (None, 'modern laptop on wooden desk, 16:9'), 'width': (None, '1024'), 'height': (None, '576')}, timeout=60); r.raise_for_status(); img = r.json()['result']['image']; print('CF_FLUX_OK b64_len=', len(img))"
 
       - name: Restore, hydrate & test Google Flow 0-credit fallback
         env:
