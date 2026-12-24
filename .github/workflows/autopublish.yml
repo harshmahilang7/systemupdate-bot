@@ -138,7 +138,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y -qq fonts-dejavu-core xvfb >/dev/null || true; fi
           python -m pip install --disable-pip-version-check -q -r requirements.txt
-          if [ "$RUNNER_OS" = "Linux" ] && [ -n "$GFLOW_ENC_KEY" ]; then
+          NEED_GFLOW=$(python -c "import json; d=json.load(open('settings.json')).get('images',{}); print('1' if d.get('provider')=='gflow' or d.get('hero_provider')=='gflow' else '0')")
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$NEED_GFLOW" = "1" ] && [ -n "$GFLOW_ENC_KEY" ]; then
             python -m pip install --disable-pip-version-check -q gflow-cli
             wget -q https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
             sudo apt-get install -y -qq ./google-chrome-stable_current_amd64.deb >/dev/null || true

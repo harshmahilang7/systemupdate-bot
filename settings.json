@@ -81,8 +81,8 @@
   "images": {
     "enabled": true,
     "per_article": 3,
-    "provider": "gflow",
-    "fallback": ["cloudflare"],
+    "provider": "cloudflare",
+    "fallback": ["gflow"],
     "gflow_model": "nano2",
     "quality": "low",
     "crop_edge": 0.13,
