@@ -196,8 +196,20 @@ jobs:
           if [ "${{ inputs.dry_run }}" = "true" ]; then echo "extra=--dry-run" >> "$GITHUB_OUTPUT"
           elif [ "${{ inputs.draft_only }}" = "true" ]; then echo "extra=--draft-only" >> "$GITHUB_OUTPUT"
           else echo "extra=" >> "$GITHUB_OUTPUT"; fi
+          need_gflow=$(python -c "import json; d=json.load(open('settings.json')).get('images',{}); print('1' if d.get('provider')=='gflow' or d.get('hero_provider')=='gflow' else '0')")
+          echo "need_gflow=$need_gflow" >> "$GITHUB_OUTPUT"
+
+      - name: Acquire sequential Google Flow lock (only if gflow enabled)
+        if: steps.pick.outputs.need_gflow == '1' && env.GFLOW_HUB_TOKEN != ''
+        env:
+          GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO || 'harshmahilang7/gflow-hub' }}
+        run: |
+          GH_TOKEN="$GFLOW_HUB_TOKEN" gh api "repos/${GFLOW_HUB_REPO}/contents/gflow_lock.py" --jq '.content' | base64 -d > /tmp/gflow_lock.py
+          python /tmp/gflow_lock.py acquire --bot systemupdate --ttl-minutes 15 --wait-minutes 90
 
       - name: Run
+        id: run_job
         run: |
           run_py() {
             if [ "$RUNNER_OS" = "Linux" ] && [ -n "${{ secrets.GFLOW_ENC_KEY }}" ]; then
@@ -218,18 +230,30 @@ jobs:
                       run_py run.py refresh --count 2 --older-than 90; run_py run.py audit ;;
           esac
 
+      - name: Release Google Flow lock (only if gflow enabled)
+        if: always() && steps.pick.outputs.need_gflow == '1' && env.GFLOW_HUB_TOKEN != ''
+        env:
+          GFLOW_HUB_TOKEN: ${{ secrets.GFLOW_HUB_TOKEN }}
+          GFLOW_HUB_REPO: ${{ vars.GFLOW_HUB_REPO || 'harshmahilang7/gflow-hub' }}
+        run: |
+          if [ -f /tmp/gflow_lock.py ]; then
+            COOLDOWN=5
+            if [ -f /tmp/gflow_waf_hit ]; then COOLDOWN=45; fi
+            python /tmp/gflow_lock.py release --bot systemupdate --cooldown-minutes "$COOLDOWN"
+          fi
+
       - name: Summary
         if: always()
         run: |
           {
             echo "## Autopilot: ${{ steps.pick.outputs.mode }}"
-            runlog="$(ls -t logs/run-*.log 2>/dev/null | head -1)"
+            runlog="$(ls -t logs/run-*.log 2>/dev/null | head -1 || true)"
             if [ -n "$runlog" ]; then
               echo '```'
               grep -E "=> (LIVE|DRAFT|SKIPPED|PREVIEW)|^\s+- |Topic discovery|FAQ convert|SEO fix" "$runlog" | tail -40 || true
               echo '```'
             fi
-            latest="$(ls -t reports/*.md 2>/dev/null | head -1)"
+            latest="$(ls -t reports/*.md 2>/dev/null | head -1 || true)"
             if [ -n "$latest" ]; then echo; echo "### $(basename "$latest")"; head -60 "$latest"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -240,7 +264,9 @@ jobs:
         run: |
           touch slots.txt
           key="${{ needs.gate.outputs.key }}"
-          if [ -n "$key" ]; then echo "$key" >> slots.txt; tail -n 300 slots.txt > slots.tmp && mv slots.tmp slots.txt; fi
+          if [ -n "$key" ] && [ "${{ steps.run_job.outcome }}" = "success" ]; then
+            echo "$key" >> slots.txt; tail -n 300 slots.txt > slots.tmp && mv slots.tmp slots.txt
+          fi
           tmp="$(mktemp -d)"
           [ -f posts.db ] && cp posts.db "$tmp/"
           cp slots.txt "$tmp/"

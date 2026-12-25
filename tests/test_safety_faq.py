@@ -331,3 +331,62 @@ def test_telegram_share_skips_without_token_and_posts_with_token(monkeypatch, tm
     assert telegram.share_post(cfg, title="No Image", url="https://systemupdate.in/b/") is True
     assert calls[-1][0].endswith("/sendMessage")
     assert calls[-1][1]["json"]["chat_id"] == "-1003940676601"
+
+
+def test_wordpress_retries_and_falls_back_to_ipv4_on_unreachable(monkeypatch, tmp_path):
+    import errno
+    import socket
+    from types import SimpleNamespace
+    import requests
+    import urllib3.util.connection as urllib3_conn
+    from sysupdate.publish.wordpress import WordPress
+
+    cfg = SimpleNamespace(
+        site_url="https://systemupdate.in",
+        api_url="https://systemupdate.in/wp-json/wp/v2",
+        wp_user="u",
+        wp_app_password="p",
+        require_wordpress=lambda: None,
+    )
+    wp = WordPress(cfg)
+    families_seen = []
+
+    class Resp:
+        status_code = 200
+        text = "{}"
+        content = b'{"id": 4152, "status": "publish"}'
+
+        @staticmethod
+        def json():
+            return {"id": 4152, "status": "publish"}
+
+    def fake_request(method, url, **kwargs):
+        families_seen.append(urllib3_conn.allowed_gai_family())
+        if len(families_seen) == 1:
+            raise requests.exceptions.ConnectionError(
+                OSError(errno.ENETUNREACH, "Network is unreachable")
+            )
+        return Resp()
+
+    monkeypatch.setattr(wp.session, "request", fake_request)
+    monkeypatch.setattr("sysupdate.publish.wordpress.time.sleep", lambda s: None)
+    data = wp.get_post(4152, edit=True)
+    assert data["id"] == 4152
+    assert wp._force_ipv4 is True
+    assert families_seen[-1] == socket.AF_INET
+
+
+def test_pipeline_still_on_site_ignores_transient_connection_error(tmp_path):
+    import logging
+    from types import SimpleNamespace
+    import requests
+    from sysupdate.modes.pipeline import Pipeline
+
+    p = Pipeline.__new__(Pipeline)
+    p.log = logging.getLogger("test_still_on_site")
+    p.wp = SimpleNamespace(
+        get_post=lambda wp_id, edit=False: (_ for _ in ()).throw(
+            requests.exceptions.ConnectionError("Network is unreachable")
+        )
+    )
+    assert p._still_on_site({"wordpress_id": 4152, "status": "published"}) is True

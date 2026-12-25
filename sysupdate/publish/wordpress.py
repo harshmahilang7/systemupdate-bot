@@ -1,10 +1,18 @@
 """WordPress REST client: posts, media, tags, search, Rank Math meta."""
 
+import contextlib
+import errno
 import os
+import socket
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import requests
+from requests.adapters import HTTPAdapter
+import urllib3.util.connection as urllib3_conn
+from urllib3.util.retry import Retry
 
 from .. import log
 
@@ -13,21 +21,96 @@ class WordPressError(Exception):
     pass
 
 
+_GAI_LOCK = threading.Lock()
+
+
+def _is_ipv6_unreachable(exc: BaseException) -> bool:
+    """Return True when a connection error indicates an IPv6/network-unreachable route."""
+    text = str(exc).lower()
+    if "network is unreachable" in text or "errno 101" in text or "enetunreach" in text:
+        return True
+    cur: BaseException | None = exc
+    while cur is not None:
+        if getattr(cur, "errno", None) in (errno.ENETUNREACH, errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+@contextlib.contextmanager
+def _ipv4_only():
+    """Temporarily restrict urllib3 DNS resolution to IPv4 (AF_INET) without global side effects."""
+    with _GAI_LOCK:
+        orig_family = urllib3_conn.allowed_gai_family
+        urllib3_conn.allowed_gai_family = lambda: socket.AF_INET
+        try:
+            yield
+        finally:
+            urllib3_conn.allowed_gai_family = orig_family
+
+
+def _build_session(user: str, app_password: str) -> requests.Session:
+    session = requests.Session()
+    session.auth = (user, app_password)
+    session.headers.update({"Accept": "application/json", "User-Agent": "SystemUpdate-Publisher/2.0"})
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=2,
+        status=3,
+        backoff_factor=1.5,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
 class WordPress:
     def __init__(self, cfg):
         cfg.require_wordpress()
         self.cfg = cfg
         self.api = cfg.api_url
-        self.session = requests.Session()
-        self.session.auth = (cfg.wp_user, cfg.wp_app_password)
-        self.session.headers.update({"Accept": "application/json", "User-Agent": "SystemUpdate-Publisher/2.0"})
+        self.session = _build_session(cfg.wp_user, cfg.wp_app_password)
+        self._force_ipv4 = False
         self.log = log.get()
 
     # ------------------------------------------------------------------ basics
 
+    def _send(self, method: str, url: str, **kw):
+        timeout = kw.pop("timeout", 60)
+        if self._force_ipv4:
+            with _ipv4_only():
+                return self.session.request(method, url, timeout=timeout, **kw)
+        return self.session.request(method, url, timeout=timeout, **kw)
+
     def _req(self, method, path, **kw):
         url = path if path.startswith("http") else f"{self.api}/{path.lstrip('/')}"
-        r = self.session.request(method, url, timeout=kw.pop("timeout", 60), **kw)
+        upper_method = method.upper()
+        max_attempts = 1 if "files" in kw else 3
+        last_exc: requests.RequestException | None = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                r = self._send(method, url, **kw)
+                break
+            except requests.RequestException as exc:
+                last_exc = exc
+                if _is_ipv6_unreachable(exc) and not self._force_ipv4:
+                    self._force_ipv4 = True
+                    self.log.info("    WordPress IPv6 unreachable; switching session to IPv4 fallback.")
+                is_connect_err = isinstance(
+                    exc, (requests.exceptions.ConnectTimeout, requests.exceptions.ConnectionError)
+                ) and getattr(exc, "response", None) is None
+                can_retry = upper_method in ("GET", "HEAD", "OPTIONS") or is_connect_err
+                if attempt >= max_attempts or not can_retry:
+                    raise
+                time.sleep(min(4.0, 1.0 * attempt))
+        else:  # pragma: no cover
+            assert last_exc is not None
+            raise last_exc
         if r.status_code >= 400:
             raise WordPressError(f"{method} {path} -> HTTP {r.status_code}: {r.text[:300]}")
         return r.json() if r.content else {}
@@ -108,10 +191,21 @@ class WordPress:
         mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                 ".webp": "image/webp"}.get(upload_path.suffix.lower(), "application/octet-stream")
         try:
-            with open(upload_path, "rb") as fh:
-                media = self._req("POST", "media", timeout=180,
-                                  files={"file": (path.name, fh, mime)},
-                                  data={"title": title or alt, "alt_text": alt})
+            for attempt in (1, 2):
+                try:
+                    with open(upload_path, "rb") as fh:
+                        media = self._req("POST", "media", timeout=180,
+                                          files={"file": (path.name, fh, mime)},
+                                          data={"title": title or alt, "alt_text": alt})
+                    break
+                except requests.RequestException as exc:
+                    if _is_ipv6_unreachable(exc) and not self._force_ipv4:
+                        self._force_ipv4 = True
+                    if attempt == 2 or not isinstance(
+                        exc, (requests.exceptions.ConnectTimeout, requests.exceptions.ConnectionError)
+                    ):
+                        raise
+                    time.sleep(1.5)
         finally:
             if tmp:
                 os.remove(upload_path)

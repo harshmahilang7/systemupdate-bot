@@ -386,6 +386,9 @@ class Pipeline:
                 return self.wp.get_post(wp_id, edit=True).get("status") != "trash"
             except WordPressError as e:
                 return "HTTP 404" not in str(e) and "HTTP 410" not in str(e)
+            except requests.RequestException as e:
+                self.log.info(f"    WordPress check skipped for post {wp_id}: {str(e)[:120]}")
+                return True
         try:   # dry run: public API answers 200 for a live post; 401 (trashed/unpublished) or 404 (deleted)
             r = requests.get(f"{self.cfg.site_url}/wp-json/wp/v2/posts/{wp_id}", params={"_fields": "id"},
                              timeout=20)
