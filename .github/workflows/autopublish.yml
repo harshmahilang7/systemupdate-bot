@@ -6,28 +6,31 @@
 #
 # Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS, CF_ACCOUNT_ID, CF_API_TOKEN
 # Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 2), REQUIRE_IMAGES
-# About 3-5 articles a day: 1 fix guide + up to 4 news-driven. Keep it focused; Google penalises scaled content.
+# About 4 blogs a day (1 evergreen fix + 3 news), spaced evenly ~4h apart from Endless Tape & Film Stock. Keep it focused; Google penalises scaled content.
 #
 # History (posts.db, used to avoid duplicate articles) is kept on the 'bot-state' branch.
 
 name: Autopilot
 
 on:
-  # Times are UTC (US Eastern = UTC-5 in winter). GitHub skips scheduled runs when it is busy, so
-  # every slot has 3 start times about an hour apart. The 'gate' job lets only the first one that
-  # actually starts do the work; the others stop in seconds (slot record: slots.txt on bot-state).
+  # Times are UTC. GitHub skips/delays busy crons, so each of the 4 daily blog slots has backups inside
+  # its own ~4h window (keeping Endless Tape 01:17 UTC and Film Stock 13:27 UTC 12h apart and clear).
+  # The 'gate' job runs each slot strictly once per UTC day via slots.txt on bot-state.
   schedule:
-    - cron: "31 11 * * *"         # slot 'errors' (6:30 AM ET): one evergreen fix/how-to guide
-    - cron: "41 12 * * *"         #   backup
-    - cron: "51 13 * * *"         #   backup
-    - cron: "7 15 * * *"          # slot 'news1' (10 AM ET): news-driven article, fix stories first
-    - cron: "17 16 * * *"         #   backup
-    - cron: "27 17 * * *"         #   backup
-    - cron: "7 20 * * *"          # slot 'news2' (3 PM ET): news-driven article
-    - cron: "17 21 * * *"         #   backup
-    - cron: "27 22 * * *"         #   backup
-    - cron: "13 9 * * 0"          # slot 'weekly' (Sunday 4 AM ET): SEO repair, topics, refresh, audit
-    - cron: "43 10 * * 0"         #   backup
+    - cron: "19 5 * * *"          # slot 'errors' (10:49 AM IST): 1 evergreen fix/how-to guide
+    - cron: "59 5 * * *"          #   backup
+    - cron: "39 6 * * *"          #   backup
+    - cron: "23 9 * * *"          # slot 'news1'  (02:53 PM IST): 1 news-driven blog
+    - cron: "3 10 * * *"          #   backup
+    - cron: "43 10 * * *"         #   backup
+    - cron: "31 17 * * *"         # slot 'news2'  (11:01 PM IST): 1 news-driven blog
+    - cron: "11 18 * * *"         #   backup
+    - cron: "51 18 * * *"         #   backup
+    - cron: "17 21 * * *"         # slot 'news3'  (02:47 AM IST): 1 news-driven blog
+    - cron: "57 21 * * *"         #   backup
+    - cron: "37 22 * * *"         #   backup
+    - cron: "17 3 * * 0"          # slot 'weekly' (Sunday 08:47 AM IST): SEO repair, topics, refresh, audit
+    - cron: "57 3 * * 0"          #   backup
   workflow_dispatch:
     inputs:
       mode:
@@ -47,7 +50,7 @@ on:
         type: boolean
         default: false
       slot:
-        description: "Scheduler slot (errors/news1/news2/weekly), set by the Cloudflare timer; runs once per day"
+        description: "Scheduler slot (errors/news1/news2/news3/weekly), set by the Cloudflare timer; runs once per day"
         default: ""
 
 permissions:
@@ -75,17 +78,18 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ]; then
             schedule="${{ github.event.schedule }}"
             case "$schedule" in
-              "31 11 * * *"|"41 12 * * *"|"51 13 * * *") slot=errors ;;
-              "7 15 * * *"|"17 16 * * *"|"27 17 * * *") slot=news1 ;;
-              "7 20 * * *"|"17 21 * * *"|"27 22 * * *") slot=news2 ;;
-              "13 9 * * 0"|"43 10 * * 0") slot=weekly ;;
+              "19 5 * * *"|"59 5 * * *"|"39 6 * * *") slot=errors ;;
+              "23 9 * * *"|"3 10 * * *"|"43 10 * * *") slot=news1 ;;
+              "31 17 * * *"|"11 18 * * *"|"51 18 * * *") slot=news2 ;;
+              "17 21 * * *"|"57 21 * * *"|"37 22 * * *") slot=news3 ;;
+              "17 3 * * 0"|"57 3 * * 0") slot=weekly ;;
               *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown schedule '$schedule'"; exit 0 ;;
             esac
           elif [ -z "$slot" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"; echo "manual run"; exit 0
           fi
           case "$slot" in
-            errors) mode=errors ;; news1|news2) mode=auto ;; weekly) mode=weekly ;;
+            errors) mode=errors ;; news1|news2|news3) mode=auto ;; weekly) mode=weekly ;;
             *) echo "go=false" >> "$GITHUB_OUTPUT"; echo "unknown slot '$slot'"; exit 0 ;;
           esac
           day=$(date -u +%F)

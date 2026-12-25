@@ -7,4 +7,4 @@ workers_dev = false
 GH_REPO = "harshmahilang7/systemupdate-bot"
 
 [triggers]
-crons = ["35 11 * * *", "10 15 * * *", "10 20 * * *", "15 9 * * SUN"]
+crons = ["19 5 * * *", "23 9 * * *", "31 17 * * *", "17 21 * * *", "17 3 * * SUN"]

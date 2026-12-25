@@ -6,11 +6,12 @@
 // Secrets (wrangler secret put / dashboard): GH_TOKEN = fine-grained token, this repo only,
 // permission "Actions: Read and write". Var: GH_REPO = "owner/repo".
 
-const SLOTS = {            // cron (UTC) -> slot name; must match wrangler.toml [triggers]
-  "35 11 * * *": "errors", // 6:35 AM ET
-  "10 15 * * *": "news1",  // 10:10 AM ET
-  "10 20 * * *": "news2",  // 3:10 PM ET
-  "15 9 * * SUN": "weekly", // Sunday 4:15 AM ET
+const SLOTS = {             // cron (UTC) -> slot name; must match wrangler.toml [triggers]
+  "19 5 * * *": "errors",   // 10:49 AM IST
+  "23 9 * * *": "news1",    // 02:53 PM IST
+  "31 17 * * *": "news2",   // 11:01 PM IST
+  "17 21 * * *": "news3",   // 02:47 AM IST
+  "17 3 * * SUN": "weekly", // Sunday 08:47 AM IST
 };
 
 async function dispatch(env, slot) {
