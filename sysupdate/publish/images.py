@@ -4,8 +4,8 @@
             sanitize() then removes brand and model names: an image model asked for an
             "iPhone 18 Pro" invents a phone that does not exist, which readers notice. Images show
             generic devices and concepts instead; the article text names the product.
-2. Make   - Cloudflare Workers AI (Flux) by default, with a conservative daily neuron budget.
-            Set images.provider in settings.json.
+2. Make   - Hugging Face Z-Image-Turbo (primary) + Cloudflare Workers AI FLUX.2 / Qwen / NVIDIA NIM
+            fallbacks by default, with a conservative daily neuron budget. Set images.provider in settings.json.
 3. Clean  - a thin strip is cropped from the right and bottom edge (where generators put their
             visible mark), the image is cut to 16:9 and saved at 1600x900 as a fresh JPEG.
 4. Check  - Python: size, not blank, not blurry, not a near-copy of another image.
@@ -17,6 +17,7 @@
 If no image passes, the pipeline keeps the article as a draft (images.require_for_live).
 """
 
+import importlib.util
 import io
 import json
 import math
@@ -301,10 +302,14 @@ def _higgsfield(cfg, prompt: str, raw_path: str):
 
 
 CF_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"     # FLUX.2: sharper, native 16:9, ~156 neurons/image
+CF_HERO_MODEL = "@cf/black-forest-labs/flux-2-klein-9b" # FLUX.2 9B: higher fidelity for hero slot
 CF_FALLBACK = "@cf/black-forest-labs/flux-1-schnell"   # square only, ~96 neurons/image
 CF_SIZE = (1536, 864)                                  # multiples of 16; 6 tiles of 512
 CF_DAILY_BUDGET_NEURONS = 9_200                        # reserve 800/day for other account usage
 CF_USAGE_FILE = "cloudflare-image-usage.json"
+ZIMAGE_SPACE = "Tongyi-MAI/Z-Image-Turbo"
+QWEN_SPACE = "Qwen/Qwen-Image-2512"
+NVIDIA_FLUX_URL = "https://integrate.api.nvidia.com/v1/genai/black-forest-labs/flux.1-dev"
 
 
 def cloudflare_ready() -> bool:
@@ -321,7 +326,12 @@ def _cf_prompt(prompt: str) -> str:
 def _cf_neuron_reservation(model: str, cfg) -> int:
     """Reserve above published per-model estimates before each billable request."""
     images = cfg.images
-    if "flux-2" in model:
+    if "flux-2-klein-9b" in model:
+        w, h = images.get("flux2_size", CF_SIZE)
+        # Published Cloudflare pricing: 1,363.64 neurons first MP + 181.82 per extra MP
+        mp = max(1.0, (w * h) / 1_000_000.0)
+        estimate = 1363.64 + max(0.0, mp - 1.0) * 181.82
+    elif "flux-2" in model:
         w, h = images.get("flux2_size", CF_SIZE)
         estimate = math.ceil(w / 512) * math.ceil(h / 512) * 26.05
     elif "flux-1" in model:
@@ -409,16 +419,18 @@ def _cf_call(model: str, cfg, prompt: str):
                          json={"prompt": _cf_prompt(prompt), "steps": int(cfg.images.get("flux_steps", 8))})
 
 
-def _cloudflare(cfg, prompt: str, raw_path: str):
-    """FLUX on Cloudflare Workers AI (free 10,000 neurons/day, reset 00:00 UTC). Tries the FLUX.2 model
+def _cloudflare(cfg, prompt: str, raw_path: str, *, cf_models: list[str] | None = None):
+    """FLUX on Cloudflare Workers AI (free 10,000 neurons/day, reset 00:00 UTC). Tries FLUX.2 models
     first, then FLUX.1-schnell if FLUX.2 errors for a reason other than the daily limit."""
     import base64
-    models = list(dict.fromkeys([cfg.images.get("cf_model", CF_MODEL), CF_FALLBACK]))
+    base_models = cf_models if cf_models is not None else [cfg.images.get("cf_model", CF_MODEL), CF_FALLBACK]
+    models = list(dict.fromkeys(base_models))
     err = "no model tried"
     for model in models:
         logger = log.get()
         if not _reserve_cf_neurons(cfg, model, logger):
-            return None, "Cloudflare daily image budget unavailable"
+            err = "Cloudflare daily image budget unavailable"
+            continue
         try:
             r = _cf_call(model, cfg, prompt)
         except requests.RequestException as e:
@@ -485,21 +497,178 @@ def _leonardo(cfg, prompt: str, raw_path: str, which: str = ""):
         return None, f"Leonardo reply unreadable: {e}"
 
 
-PROVIDERS = {"gflow": _gflow, "cloudflare": _cloudflare, "leonardo": _leonardo, "higgsfield": _higgsfield}
-CROP = {"gflow": None, "cloudflare": 0.0, "leonardo": 0.0, "higgsfield": 0.0}    # None = settings crop_edge (Flow watermark)
+def _cloudflare_hq(cfg, prompt: str, raw_path: str):
+    """Cloudflare FLUX.2-klein-9B for featured hero images; drops to 4B if neuron budget is tight."""
+    return _cloudflare(cfg, prompt, raw_path,
+                       cf_models=[CF_HERO_MODEL, cfg.images.get("cf_model", CF_MODEL), CF_FALLBACK])
+
+
+def _hf_gradio_ready() -> bool:
+    return importlib.util.find_spec("gradio_client") is not None
+
+
+def _nvidia_ready() -> bool:
+    return bool(os.getenv("NVIDIA_API_KEY", "").strip())
+
+
+def _extract_gradio_path(res) -> str:
+    """Pull a local image path or URL out of a Gradio predict() return payload."""
+    if isinstance(res, str):
+        return res
+    if isinstance(res, dict):
+        for key in ("path", "url"):
+            if isinstance(res.get(key), str):
+                return res[key]
+        if "image" in res:
+            return _extract_gradio_path(res["image"])
+    if isinstance(res, (list, tuple)):
+        for item in res:
+            found = _extract_gradio_path(item)
+            if found:
+                return found
+    return ""
+
+
+def _save_gradio_output(res, raw_path: str) -> bool:
+    """Copy a Gradio output file or URL to raw_path and verify it is non-empty."""
+    src = _extract_gradio_path(res)
+    if not src:
+        return False
+    dst = Path(raw_path)
+    if src.startswith(("http://", "https://")):
+        r = requests.get(src, timeout=90)
+        if r.status_code != 200 or len(r.content) < 5_000:
+            return False
+        dst.write_bytes(r.content)
+        return True
+    src_path = Path(src)
+    if not src_path.is_file() or src_path.stat().st_size < 5_000:
+        return False
+    shutil.copy2(src_path, dst)
+    return True
+
+
+def _zimage(cfg, prompt: str, raw_path: str, *, resolution: str = "1536x864 ( 16:9 )"):
+    """Tongyi-MAI/Z-Image-Turbo on Hugging Face ZeroGPU (native 16:9 up to 2048x1152, no watermark)."""
+    try:
+        from gradio_client import Client
+    except ImportError as e:
+        return None, f"gradio_client unavailable: {e}"
+    token = os.getenv("HF_TOKEN", "").strip() or None
+    seed = random.randint(1, 2_147_483_647)
+    try:
+        client = Client(ZIMAGE_SPACE, token=token)
+        res = client.predict(
+            _cf_prompt(prompt), resolution, seed, 8, 3.0, True, [], api_name="/generate",
+        )
+        if _save_gradio_output(res, raw_path):
+            return raw_path, None
+        return None, "Z-Image-Turbo returned no image file"
+    except Exception as e:
+        return None, f"Z-Image-Turbo failed: {str(e)[:160]}"
+
+
+def _zimage_hq(cfg, prompt: str, raw_path: str):
+    """Tongyi-MAI/Z-Image-Turbo at native 2048x1152 (2K) for featured hero images."""
+    return _zimage(cfg, prompt, raw_path, resolution="2048x1152 ( 16:9 )")
+
+
+def _qwen(cfg, prompt: str, raw_path: str):
+    """Qwen/Qwen-Image-2512 on Hugging Face ZeroGPU (native 16:9 1664x928, no watermark)."""
+    try:
+        from gradio_client import Client
+    except ImportError as e:
+        return None, f"gradio_client unavailable: {e}"
+    token = os.getenv("HF_TOKEN", "").strip() or None
+    try:
+        client = Client(QWEN_SPACE, token=token)
+        res = client.predict(
+            _cf_prompt(prompt), 0, True, "16:9", 4.0, 28, True, api_name="/infer",
+        )
+        if _save_gradio_output(res, raw_path):
+            return raw_path, None
+        return None, "Qwen-Image-2512 returned no image file"
+    except Exception as e:
+        return None, f"Qwen-Image-2512 failed: {str(e)[:160]}"
+
+
+def _nvidia(cfg, prompt: str, raw_path: str):
+    """FLUX.1-dev on NVIDIA NIM API (free credits, 1344x768 16:9, no watermark)."""
+    import base64
+    key = os.getenv("NVIDIA_API_KEY", "").strip()
+    if not key:
+        return None, "NVIDIA_API_KEY not set"
+    body = {
+        "prompt": _cf_prompt(prompt),
+        "width": 1344,
+        "height": 768,
+        "seed": random.randint(1, 2_147_483_647),
+        "steps": int(cfg.images.get("nvidia_steps", 25)),
+        "cfg_scale": 3.5,
+    }
+    try:
+        r = requests.post(
+            NVIDIA_FLUX_URL,
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+            json=body,
+            timeout=120,
+        )
+    except requests.RequestException as e:
+        return None, f"NVIDIA NIM request failed: {str(e)[:150]}"
+    if r.status_code != 200:
+        return None, f"NVIDIA NIM HTTP {r.status_code}: {r.text[:150]}"
+    try:
+        artifacts = r.json().get("artifacts") or []
+        b64 = artifacts[0].get("base64") if artifacts else None
+        if not b64:
+            return None, "NVIDIA NIM returned no image"
+        Path(raw_path).write_bytes(base64.b64decode(b64))
+        return raw_path, None
+    except (ValueError, TypeError, IndexError) as e:
+        return None, f"NVIDIA NIM reply unreadable: {e}"
+
+
+PROVIDERS = {
+    "gflow": _gflow,
+    "cloudflare": _cloudflare,
+    "cloudflare_hq": _cloudflare_hq,
+    "zimage": _zimage,
+    "zimage_hq": _zimage_hq,
+    "qwen": _qwen,
+    "nvidia": _nvidia,
+    "leonardo": _leonardo,
+    "higgsfield": _higgsfield,
+}
+CROP = {
+    "gflow": None,
+    "cloudflare": 0.0,
+    "cloudflare_hq": 0.0,
+    "zimage": 0.0,
+    "zimage_hq": 0.0,
+    "qwen": 0.0,
+    "nvidia": 0.0,
+    "leonardo": 0.0,
+    "higgsfield": 0.0,
+}    # None = settings crop_edge (Flow watermark)
+
+
+def _provider_ready(name: str, cfg) -> bool:
+    if name == "gflow":
+        return bool(gflow_path(cfg))
+    if name == "higgsfield":
+        return bool(higgsfield_path())
+    if name in ("cloudflare", "cloudflare_hq", "leonardo"):
+        return cloudflare_ready()
+    if name in ("zimage", "zimage_hq", "qwen"):
+        return _hf_gradio_ready()
+    if name == "nvidia":
+        return _nvidia_ready()
+    return False
 
 
 def available_providers(cfg) -> list:
     order = [cfg.images.get("provider", "gflow")] + [p for p in cfg.images.get("fallback", ["higgsfield"])]
-    out = []
-    for p in dict.fromkeys(order):
-        if p == "gflow" and gflow_path(cfg):
-            out.append(p)
-        elif p == "higgsfield" and higgsfield_path():
-            out.append(p)
-        elif p in ("cloudflare", "leonardo") and cloudflare_ready():
-            out.append(p)
-    return out
+    return [p for p in dict.fromkeys(order) if _provider_ready(p, cfg)]
 
 
 # ---------------------------------------------------------------------------- clean, check, brand
@@ -793,7 +962,7 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
         return [{"path": path, "role": "hero", "alt": title[:125], "provider": "card", "checks": "python"}]
 
     if not providers:
-        return card_only("no photo tool on this machine (gflow-cli / Higgsfield)")
+        return card_only("no configured image provider (zimage / cloudflare / qwen / nvidia)")
     count = max(1, min(3, count or int(cfg.images.get("per_article", 3))))
     plans = plan_prompts(llm, title=title, summary=summary, topic=topic, platform=platform,
                          article_type=article_type, count=count, rumor=rumor)
@@ -813,9 +982,17 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
             raw = str(raw_dir / f"{slug[:40]}-{plan['role']}-{uid}.png")
             final = str(out_dir / f"{slug[:40]}-{plan['role']}-{uid}.jpg")
             path, err, used = None, "", ""
-            provs = providers
-            if plan["role"] == "hero" and attempt == 0 and hero_prov and hero_prov not in providers                     and (hero_prov != "leonardo" or cloudflare_ready()):
-                provs = [hero_prov] + providers        # premium model gets one try at the featured image
+            provs = list(providers)
+            if plan["role"] == "hero" and attempt == 0:
+                if hero_prov and hero_prov not in provs and _provider_ready(hero_prov, cfg):
+                    provs = [hero_prov] + provs        # premium model gets one try at the featured image
+                # Upgrade default provider slot to HQ variant for hero on first attempt
+                provs = [
+                    "zimage_hq" if (p == "zimage" and cfg.images.get("zimage_hero_2k", True))
+                    else "cloudflare_hq" if (p == "cloudflare" and "cf_model" not in cfg.images and cfg.images.get("cf_hero_9b", True))
+                    else p
+                    for p in provs
+                ]
             for prov in provs:
                 path, err = PROVIDERS[prov](cfg, prompt, raw)
                 if path:
@@ -835,15 +1012,20 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
             if not problems:
                 add_badge(final)
                 hashes.append(dhash(final))
-                model_tag = (
-                    cfg.images.get("gflow_model", "nano2")
-                    if used == "gflow"
-                    else cfg.images.get("cloudflare_model", "flux-2-klein-4b")
-                    if used == "cloudflare"
-                    else used
-                )
-                logger.info(f"    Image '{plan['role']}' accepted: provider={used} model={model_tag}")
-                results.append({"path": final, "role": plan["role"], "alt": plan["alt"][:125], "provider": used,
+                model_tags = {
+                    "gflow": cfg.images.get("gflow_model", "nano2"),
+                    "cloudflare": cfg.images.get("cf_model", "flux-2-klein-4b"),
+                    "cloudflare_hq": "flux-2-klein-9b",
+                    "zimage": "Z-Image-Turbo",
+                    "zimage_hq": "Z-Image-Turbo-2K",
+                    "qwen": "Qwen-Image-2512",
+                    "nvidia": "flux.1-dev-nim",
+                    "leonardo": cfg.images.get("leonardo_model", "phoenix"),
+                }
+                model_tag = model_tags.get(used, used)
+                prov_out = "zimage" if used == "zimage_hq" else "cloudflare" if used == "cloudflare_hq" else used
+                logger.info(f"    Image '{plan['role']}' accepted: provider={prov_out} model={model_tag}")
+                results.append({"path": final, "role": plan["role"], "alt": plan["alt"][:125], "provider": prov_out,
                                 "model": model_tag, "checks": "python+vision" if vis is not None else "python"})
                 break
             logger.info(f"    Image '{plan['role']}' rejected (attempt {attempt + 1}): {'; '.join(problems)[:200]}")

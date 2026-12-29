@@ -2,7 +2,7 @@
 #
 # Runner choice (repository Settings > Secrets and variables > Actions > Variables):
 #   RUNNER = self-hosted     -> runs on your PC (optional Google Flow image provider)
-#   RUNNER not set           -> runs on GitHub's ubuntu-latest; Cloudflare Flux makes images
+#   RUNNER not set           -> runs on GitHub's ubuntu-latest; Z-Image-Turbo / Cloudflare Flux makes images
 #
 # Secrets needed: WP_USER, WP_APP_PASSWORD, GROQ_API_KEYS, CF_ACCOUNT_ID, CF_API_TOKEN
 # Optional variables: GFLOW_PROFILE, GROQ_MODEL, ARTICLES_PER_RUN (default 2), REQUIRE_IMAGES
@@ -117,6 +117,8 @@ jobs:
       GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-120b' }}
       GFLOW_PROFILE: ${{ vars.GFLOW_PROFILE }}

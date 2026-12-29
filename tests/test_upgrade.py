@@ -197,3 +197,60 @@ def test_clean_badge_and_checks(tmp_path):
     blank = tmp_path / "blank.png"
     Image.new("RGB", (1600, 900), (200, 200, 200)).save(blank)
     assert any("blank" in x for x in images.python_checks(str(blank)))
+
+
+def test_hd_providers_and_9b_budget(monkeypatch, tmp_path):
+    import base64
+    import io
+    import sys
+    from types import ModuleType
+    from PIL import Image
+
+    monkeypatch.setenv("CF_ACCOUNT_ID", "acc")
+    monkeypatch.setenv("CF_API_TOKEN", "tok")
+    monkeypatch.setenv("NVIDIA_API_KEY", "nv-tok")
+    monkeypatch.setattr(images, "_hf_gradio_ready", lambda: True)
+    cfg = SimpleNamespace(
+        images={"provider": "zimage", "fallback": ["cloudflare", "qwen", "nvidia"]},
+        gflow_cmd="/nope",
+        root=tmp_path,
+    )
+    assert images.available_providers(cfg) == ["zimage", "cloudflare", "qwen", "nvidia"]
+    assert images._cf_neuron_reservation(images.CF_HERO_MODEL, cfg) > images._cf_neuron_reservation(images.CF_MODEL, cfg)
+
+    src_png = tmp_path / "gradio_out.png"
+    _noise_image(src_png, 7)
+
+    seen_calls = []
+
+    class FakeClient:
+        def __init__(self, space, token=None):
+            self.space = space
+        def predict(self, *args, api_name=None):
+            seen_calls.append((self.space, api_name, args))
+            if self.space == images.ZIMAGE_SPACE:
+                return ([{"image": {"path": str(src_png)}}], "seed")
+            return str(src_png)
+
+    fake_gc = ModuleType("gradio_client")
+    fake_gc.Client = FakeClient
+    monkeypatch.setitem(sys.modules, "gradio_client", fake_gc)
+
+    p1, e1 = images._zimage(cfg, "Clean laptop on matte desk", str(tmp_path / "z.png"))
+    assert e1 is None and p1 and seen_calls[-1][0] == images.ZIMAGE_SPACE and seen_calls[-1][1] == "/generate"
+
+    p2, e2 = images._qwen(cfg, "Server rack in cool blue light", str(tmp_path / "q.png"))
+    assert e2 is None and p2 and seen_calls[-1][0] == images.QWEN_SPACE and seen_calls[-1][1] == "/infer"
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1344, 768), (50, 90, 120)).save(buf, "PNG")
+
+    class NVResp:
+        status_code = 200
+        text = ""
+        def json(self):
+            return {"artifacts": [{"base64": base64.b64encode(buf.getvalue()).decode()}]}
+
+    monkeypatch.setattr(images.requests, "post", lambda url, **k: NVResp())
+    p3, e3 = images._nvidia(cfg, "Smartphone on wooden desk", str(tmp_path / "nv.png"))
+    assert e3 is None and p3 and (tmp_path / "nv.png").exists()
