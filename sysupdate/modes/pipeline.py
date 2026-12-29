@@ -284,12 +284,15 @@ class Pipeline:
         media, hero_path = [], ""
         if self.opts.images and update_wp_id is None:
             summary = " ".join(f.text for f in brief.facts[:6])
+            official_urls = [s["url"] for s in getattr(brief, "sources", []) if s.get("official") and s.get("url")]
             for img in images_mod.generate_images(self.cfg, title=outline["title"], topic=outline["focus_keyword"],
                                                   platform=brief.platform, article_type=article_type,
                                                   slug=outline["slug"], llm=self.llm, summary=summary,
-                                                  rumor=getattr(brief, "rumor", False)):
+                                                  rumor=getattr(brief, "rumor", False),
+                                                  source_urls=official_urls):
                 try:
-                    media.append({**self.wp.upload_media(img["path"], alt=img["alt"]), "role": img["role"]})
+                    up = self.wp.upload_media(img["path"], alt=img["alt"], caption=img.get("credit", ""))
+                    media.append({**up, "role": img["role"], "credit": img.get("credit", "")})
                     if not hero_path and img.get("role") == "hero":
                         hero_path = img["path"]
                 except WordPressError as e:
@@ -463,7 +466,8 @@ def _insert_inline_images(html: str, media) -> str:
     targets = [2, 4, 6]
     for img, idx in zip(media, targets):
         if idx < len(parts):
+            cap = f'<figcaption>{html_lib.escape(img["credit"])}</figcaption>' if img.get("credit") else ""
             fig = (f'<figure class="wp-block-image size-large"><img src="{img["url"]}" alt="{html_lib.escape(img["alt"])}" '
-                   f'class="wp-image-{img["id"]}"/></figure>\n')
+                   f'class="wp-image-{img["id"]}"/>{cap}</figure>\n')
             parts[idx] = fig + parts[idx]
     return "".join(parts)

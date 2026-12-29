@@ -17,6 +17,8 @@
 If no image passes, the pipeline keeps the article as a draft (images.require_for_live).
 """
 
+import hashlib
+import html as html_lib
 import importlib.util
 import io
 import json
@@ -31,40 +33,181 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
 from .. import log
 
-STYLE = ("Photorealistic editorial photograph for a technology news site, natural light, sharp focus, "
-         "clean modern setting, one single 16:9 wide frame (not a collage, grid, split screen or "
-         "multiple panels). Absolutely no text, no letters, no numbers, "
-         "no logos, no brand marks, no watermarks, no readable screens or app interfaces.")
-STRICT = (" Keep any screen dark or showing only soft abstract color. Plain unbranded devices. "
-          "Simple composition with one clear subject. Camera angle from the side or above, so no screen, "
-          "bezel or lid faces the camera.")
+STYLE = ("Photorealistic editorial photograph for a technology news site, sharp focus, "
+         "one single 16:9 wide frame (not a collage, grid, split screen or multiple panels). "
+         "Absolutely no text, no letters, no numbers, no logos, no brand marks, no watermarks, "
+         "and no readable screens or fake app interfaces.")
+STRICT = (" Keep any screen dark or showing pure abstract soft light waves. Plain unbranded devices. "
+          "Simple clear subject matching the headline; side or angled perspective so no screen text or logo shows.")
+
+VISUAL_THEMES = [
+    ("dark_indigo", "Deep midnight indigo and cobalt-blue studio ambient rim light on a clean dark tabletop (subtle editorial tech mood)"),
+    ("daylight_oak", "Crisp bright morning daylight from a window across matte pale oak wood and brushed aluminum"),
+    ("charcoal_studio", "Matte charcoal studio surface with crisp directional softbox lighting and clean neutral contrast"),
+    ("warm_sandstone", "Warm architectural studio light over textured sandstone and slate props with soft shadows"),
+    ("datacenter_cyan", "Clean architectural glass and brushed steel background with subtle cool teal ambient reflections"),
+    ("slate_flatlay", "Clean overhead three-quarter studio lighting over matte dark slate stone with neat cable organization"),
+]
+
+# Diverse topic-specific physical subjects (no repetitive laptop-on-desk scenes across unrelated topics)
+TOPIC_SCENES = {
+    "cpu_silicon": {
+        "hero": "macro editorial shot of a gold-pinned desktop processor resting beside an open motherboard socket and metallic VRM heatsink fins",
+        "concept": "close-up of a precision copper heat-pipe cooling block and anodized motherboard capacitors",
+        "context": "clean computer hardware test bench with thermal paste tube, processor tray, and cooling fan",
+    },
+    "storage_nvme": {
+        "hero": "sleek bare M.2 NVMe solid-state drive circuit module beside an anodized black ribbed heatsink and precision screwdriver on an anti-static mat",
+        "concept": "compact dual-bay aluminum NAS enclosure and brushed metal external SSD drive with braided cable",
+        "context": "organized storage workbench showing microSD cards, an M.2 enclosure, and matte USB-C data cable",
+    },
+    "gpu_gaming": {
+        "hero": "three-quarter view of a matte triple-fan graphics card cooling shroud resting on a sleek test bench beside copper heatpipes",
+        "concept": "clean anodized wireless game controller beside an ultra-wide monitor edge with subtle soft ambient backlight",
+        "context": "modern studio workstation showing a compact mechanical keyboard and curved display frame from the side",
+    },
+    "security_cve": {
+        "hero": "anodized metal USB-C hardware security key beside dark fiber-optic patch cables inside a glass server corridor",
+        "concept": "clean enterprise network rack patch panel with neat teal optical cables and matte steel latch",
+        "context": "frosted glass office security console with a glowing dark privacy filter and smartcard reader",
+    },
+    "network_cloud": {
+        "hero": "matte-black multi-antenna mesh wireless router beside neat braided Ethernet cables on a floating architectural shelf",
+        "concept": "bright aisle of clean brushed aluminum server racks inside a modern data center",
+        "context": "compact dual-port fiber gateway hub and coaxial surge protector neatly mounted on a wall panel",
+    },
+    "windows_desktop": {
+        "hero": "angled over-the-shoulder view of a minimalist frameless desktop monitor displaying soft abstract blue light waves beside a custom mechanical keyboard",
+        "concept": "brushed aluminum mini-PC workstation with a matte metal USB recovery flash drive plugged into the front port",
+        "context": "bright studio dual-monitor workstation back profile with sculpted ergonomic mouse and desk lamp",
+    },
+    "browser_web": {
+        "hero": "sleek slate tabletop with a modern wireless trackpad, matte ergonomic mouse, and angled thin laptop showing pure soft abstract light",
+        "concept": "macro detail of a glass prism refracting light next to an unbranded tablet with a sliding privacy camera cover",
+        "context": "clean modern study setup with headphones resting beside an angled external display",
+    },
+    "mobile_power": {
+        "hero": "compact matte GaN multi-port wall charger and neatly coiled braided USB-C cable beside a clean magnetic charging puck",
+        "concept": "side-edge macro of a brushed titanium device frame and precision speaker grilles without full body or camera array",
+        "context": "tidy bedside architectural tray with sleek wireless charging stand and matte power bank",
+    },
+    "linux_dev": {
+        "hero": "compact anodized aluminum developer workstation node stacked beside split ergonomic keycaps and coiled aviator cable",
+        "concept": "single-board computer anodized cooling case with brass standoffs and ribbon connector on an ESD mat",
+        "context": "clean industrial studio setup with side-angled tall monitor and matte wireless trackball",
+    },
+    "apple_mac": {
+        "hero": "sleek edge-profile aluminum desktop tower and wireless trackpad on a clean minimalist studio desk with ambient backlighting",
+        "concept": "anodized Thunderbolt desk dock with braided cable next to closed clam-shell aluminum laptop edges",
+        "context": "architectural creative studio desk with studio monitors, matte metal stand, and soft indirect glow",
+    },
+    "general": {
+        "hero": "sleek unbranded mini-PC workstation, mechanical keyboard, and soft abstract ambient display in clean framing",
+        "concept": "macro detail of precision brushed aluminum casing, copper heatpipes, and modern optical ports",
+        "context": "clean modern architectural desk with an unbranded tablet stand and matte desk lamp",
+    },
+}
 
 SCENES = {
-    "windows": "a modern unbranded laptop on a wooden desk", "android": "a modern unbranded smartphone held in a hand",
-    "apple": "a modern unbranded smartphone and a thin aluminium laptop on a clean desk",
-    "mac": "a thin aluminium laptop on a clean desk",
-    "security": "a laptop in a dim room with soft blue light and a subtle padlock shape in the reflections",
-    "browser": "a laptop with an abstract glowing screen", "linux": "a developer workstation with soft monitor glow",
-    "office": "a laptop in a bright office", "hardware": "computer components on a workbench",
-    "general": "a laptop and a smartphone on a desk",
+    "windows": TOPIC_SCENES["windows_desktop"]["hero"],
+    "android": TOPIC_SCENES["mobile_power"]["hero"],
+    "apple": TOPIC_SCENES["apple_mac"]["hero"],
+    "mac": TOPIC_SCENES["apple_mac"]["hero"],
+    "security": TOPIC_SCENES["security_cve"]["hero"],
+    "browser": TOPIC_SCENES["browser_web"]["hero"],
+    "linux": TOPIC_SCENES["linux_dev"]["hero"],
+    "office": TOPIC_SCENES["windows_desktop"]["context"],
+    "hardware": TOPIC_SCENES["cpu_silicon"]["hero"],
+    "general": TOPIC_SCENES["general"]["hero"],
 }
 ROLES = [
-    ("hero", "Hero image for an article about {topic}: {scene}, wide-angle shot showing the complete device "
-             "cleanly centered on the desk with space around it (do not crop the device edges), mood: {mood}."),
-    ("concept", "Clean editorial photo for an article about {topic}: a complete everyday tech setup "
-                "(a laptop beside a router or desk lamp on a wooden desk), shallow depth of field, "
-                "{scene} softly blurred behind."),
-    ("context", "Realistic modern workspace scene for {topic}: a complete laptop and smartphone on a clean "
-                "desk with soft natural window light, no cropped devices, no hands or faces."),
+    ("hero", "Editorial hero photograph illustrating {topic}: {scene}. Styling: {theme}. "
+             "Frame the complete subject cleanly with breathing room around all edges (no cropped devices). Mood: {mood}."),
+    ("concept", "Editorial close-up photograph for {topic}: {concept_scene}. Styling: {theme}. "
+                "Crisp macro detail and shallow depth of field."),
+    ("context", "Clean secondary workspace photograph for {topic}: {context_scene}. Styling: {theme}. "
+                "Natural composition with zero cropped hardware edges and zero hands/faces."),
 ]
 MOODS = {"howto": "calm problem-solving", "news": "timely and informative", "explainer": "clear and curious",
-         "comparison": "balanced, two devices side by side", "roundup": "organized and bright",
+         "comparison": "balanced, crisp side-by-side layout", "roundup": "organized and bright",
          "guide": "comprehensive and trustworthy"}
+
+_TOPIC_KEYWORDS = [
+    ("cpu_silicon", re.compile(r"\b(?:cpu|processor|popcnt|sse4|chip|silicon|ryzen|core\s*ultra|snapdragon|npu|intel|amd|winpopbit|thermal)\b", re.I)),
+    ("storage_nvme", re.compile(r"\b(?:nvme|ssd|scsi|hard\s*drive|disk|storage|partition|bitlocker|nas|backup)\b", re.I)),
+    ("gpu_gaming", re.compile(r"\b(?:gpu|graphics|rtx|radeon|geforce|gaming|frame\s*rate|fps|xbox|playstation|ps5|switch|steam\s*deck|rog\s*ally|monitor)\b", re.I)),
+    ("security_cve", re.compile(r"\b(?:cve|security|breach|ransomware|malware|phish|zero[- ]day|exploit|vulnerability|firewall|vpn|password|2fa|passkey|cisa)\b", re.I)),
+    ("network_cloud", re.compile(r"\b(?:wi-?fi|router|dns|ethernet|network|cloud|server|outage|latency|fiber|mesh|bluetooth)\b", re.I)),
+    ("browser_web", re.compile(r"\b(?:chrome|firefox|edge|safari|browser|extension|cookie|privacy|sync)\b", re.I)),
+    ("mobile_power", re.compile(r"\b(?:battery|charg(?:er|ing)|usb-?c|mag?safe|qi2|iphone|ipad|galaxy|pixel|android|ios|wearable)\b", re.I)),
+    ("linux_dev", re.compile(r"\b(?:linux|ubuntu|kernel|terminal|bash|cli|python|docker|git|phoronix|open[- ]source)\b", re.I)),
+    ("apple_mac", re.compile(r"\b(?:macbook|macos|imac|mac\s+mini|mac\s+studio|finder|apple\s+silicon)\b", re.I)),
+    ("windows_desktop", re.compile(r"\b(?:windows|kb\d{5,8}|start\s*menu|taskbar|explorer|registry|bsod|defender|winpe|winre|copilot)\b", re.I)),
+]
+
+# Generalised named product extraction across phones, laptops, chips, GPUs, consoles and OS versions
+_PRODUCT_PATTERNS = [
+    ("hardware", re.compile(r"\b((?:Apple\s+)?iPhone\s+\d{1,2}[a-z]?(?:\s+(?:Pro\s+Max|Pro|Plus|Mini|Air|Ultra|e))?)\b", re.I)),
+    ("hardware", re.compile(r"\b((?:Apple\s+)?iPad\s+(?:Pro|Air|Mini|\d+)(?:\s+M\d)?)\b", re.I)),
+    ("hardware", re.compile(r"\b((?:Apple\s+)?MacBook\s+(?:Pro|Air)(?:\s+\d{2})?(?:\s+M\d)?|Mac\s+(?:Studio|Mini)|iMac(?:\s+M\d)?)\b", re.I)),
+    ("hardware", re.compile(r"\b((?:Samsung\s+)?Galaxy\s+(?:S|Z\s*Fold|Z\s*Flip|A|Tab)\s*\d{1,2}[a-z]?(?:\s+(?:Ultra|Plus|FE|Edge))?)\b", re.I)),
+    ("hardware", re.compile(r"\b((?:Google\s+)?Pixel\s+\d{1,2}[a-z]?(?:\s+(?:Pro\s+XL|Pro\s+Fold|Pro|Fold|a))?)\b", re.I)),
+    ("hardware", re.compile(r"\b(OnePlus\s+\d{1,2}[RT]?|Xiaomi\s+\d{1,2}(?:\s+(?:Ultra|Pro))?|Nothing\s+Phone\s+\(\d\w*\))\b", re.I)),
+    ("hardware", re.compile(r"\b((?:Microsoft\s+)?Surface\s+(?:Pro|Laptop|Go|Studio)(?:\s+\d+)?)\b", re.I)),
+    ("hardware", re.compile(r"\b(Nintendo\s+Switch(?:\s+2)?|PlayStation\s+\d|PS5(?:\s+Pro)?|Xbox\s+Series\s+[XS]|Steam\s+Deck(?:\s+OLED)?|ROG\s+Ally(?:\s+X)?)\b", re.I)),
+    ("hardware", re.compile(r"\b((?:NVIDIA\s+)?(?:GeForce\s+)?RTX\s+\d{4}(?:\s+(?:Ti\s+SUPER|Ti|SUPER))?|(?:AMD\s+)?(?:Radeon\s+)?RX\s+\d{4}(?:\s+(?:XTX|XT))?)\b", re.I)),
+    ("hardware", re.compile(r"\b((?:AMD\s+)?Ryzen\s+(?:\d\s+)?\d{4}\w*|(?:Intel\s+)?Core\s+Ultra\s+\d\s+\d{3}\w*|Qualcomm\s+Snapdragon\s+\d\s*(?:Elite|Gen\s*\d)?|Apple\s+M\d(?:\s+(?:Pro|Max|Ultra))?|Raspberry\s+Pi\s+\d)\b", re.I)),
+    ("software", re.compile(r"\b(Windows\s+(?:11|10)(?:\s+(?:Start\s+Menu|Taskbar|File\s+Explorer|\d{2}H\d))?|macOS\s+[A-Z][a-z]+|Android\s+\d{2}|iOS\s+\d{2}|One\s+UI\s+\d(?:\.\d)?)\b", re.I)),
+]
+
+_REAL_IMG_DOMAINS = (
+    "apple.com", "blogs.windows.com", "news.samsung.com", "blog.google",
+    "developer.apple.com", "microsoft.com", "intel.com", "amd.com", "nvidia.com",
+    "ubuntu.com", "blog.mozilla.org", "android-developers.googleblog.com",
+)
+_BAD_PRESS_IMG = re.compile(r"logo|favicon|avatar|icon|sprite|placeholder|default[-_]?(?:social|og|share)|\.svg(?:$|\?)", re.I)
+_ALLOWED_WIKI_LICENSE = re.compile(r"^(?:cc0|public\s+domain|pd[- ]|cc[- ]by(?:[- ]sa)?\s*[0-9.]+)", re.I)
+_BLOCKED_WIKI_LICENSE = re.compile(r"\b(?:nc|nd|non[- ]?commercial|fair\s*use|copyrighted|all\s+rights\s+reserved)\b", re.I)
+_WIKI_UA = {"User-Agent": "SystemUpdateBot/2.0 (https://systemupdate.in; editorial@systemupdate.in)"}
+
+
+def extract_product_focus(title: str, topic: str = "") -> dict | None:
+    """Identify a specific named hardware device/chip or OS release in the title/topic."""
+    text = f"{title or ''} {topic or ''}".strip()
+    for kind, pat in _PRODUCT_PATTERNS:
+        m = pat.search(text)
+        if m:
+            name = re.sub(r"\s+", " ", m.group(1)).strip()
+            tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9]+", name) if len(t) >= 1]
+            # Strict identifier tokens (numbers or model codes like s25, rtx, m4, ps5)
+            model_tokens = [t for t in tokens if any(c.isdigit() for c in t) or t in ("pro", "ultra", "fold", "flip", "mini", "air", "max", "oled")]
+            return {"name": name, "kind": kind, "tokens": tokens, "model_tokens": model_tokens}
+    return None
+
+
+def _pick_topic_key(title: str, topic: str, platform: str) -> str:
+    blob = f"{title or ''} {topic or ''} {platform or ''}"
+    for key, pat in _TOPIC_KEYWORDS:
+        if pat.search(blob):
+            return key
+    fallback_map = {
+        "windows": "windows_desktop", "security": "security_cve", "browser": "browser_web",
+        "linux": "linux_dev", "apple": "apple_mac", "mac": "apple_mac",
+        "android": "mobile_power", "hardware": "cpu_silicon", "office": "windows_desktop",
+    }
+    return fallback_map.get((platform or "").lower(), "general")
+
+
+def _pick_theme(slug: str, role: str) -> tuple[str, str]:
+    role_offset = {"hero": 0, "concept": 2, "context": 4}.get(role, 0)
+    digest = int(hashlib.sha256((slug or role or "default").encode("utf-8")).hexdigest()[:8], 16)
+    return VISUAL_THEMES[(digest + role_offset) % len(VISUAL_THEMES)]
 
 # Brand and product names that make image models invent products, logos or fake UI.
 GENERIC = [
@@ -90,20 +233,19 @@ GENERIC = [
 PLAN_SYSTEM = """You plan the images for one article on a tech news site. Return JSON:
 {"images": [{"role": "hero|concept|context", "prompt": "...", "alt": "..."}]}
 Prompt rules (an image model will draw exactly what you write):
-- Describe a realistic photo: subject, setting, light, camera angle. 25-60 words.
+- Describe a realistic editorial photograph: subject, physical environment, lighting style, camera angle. 25-60 words.
 - NEVER name a brand, product, model, app, operating system or company. Say "a modern smartphone",
-  "a thin laptop", "a graphics card", "a server rack". Image models invent fake products when given
-  names, and readers spot them.
-- Never ask for screens with readable content, text, logos, charts or UI. Screens are dark or glow softly.
-  Prefer angles where the screen faces away or is seen from the side; never a straight-on monitor with a
-  bezel, taskbar or dock in view (the image model writes fake letters there).
-- No faces or close-up hands; keep devices complete and centered inside the frame (never crop off half a laptop). No famous people. No weapons or gore.
-- Always a real photograph of real objects: never abstract art, patterns, tiles, light trails or 3D shapes.
-- Composition that works: wide or medium-wide desk shot showing the full device cleanly with breathing room around all edges, screen dark or softly blurred.
-- hero: the complete main device on a clean desk, framed with margin on all sides. concept: a clean secondary tech object (router, desk lamp, tablet) on a desk. context: a tidy workspace with a complete laptop and smartphone in natural light.
-Alt rules: describe what the image shows in plain words (8-16 words), and connect it to the topic
-(e.g. "Hands holding a smartphone while a software update installs"). Alt text MAY name the product
-from the article title when the image plausibly illustrates it."""
+  "a desktop monitor", "a processor chip", "an NVMe solid-state drive", "a server rack", "a wireless router".
+- If UNVERIFIED HARDWARE is flagged, NEVER ask for a whole smartphone, tablet or branded laptop body/back
+  (AI draws outdated models). Show ONLY precision hardware internals, processor chips, metal edges, or glass optics.
+- Avoid repeating "silver laptop on a wooden desk": match the actual topic (CPU/motherboard macro for CPU fixes,
+  M.2 NVMe drive for storage, fiber patch panel for security, desktop monitor + mechanical keyboard for Windows,
+  GaN charger/USB-C for power) and follow the assigned VISUAL THEME for each slot so images vary across articles.
+- Vary camera framing across slots (e.g. wide studio desk shot, tight component macro, overhead slate flat-lay, server corridor).
+- Never ask for screens with readable text, logos, charts or UI. Screens stay dark or glow with smooth abstract waves.
+- No faces or close-up hands; keep main subjects complete inside the frame. Real objects only: never 3D shapes or collages.
+Alt rules: describe what the image shows in plain words (8-16 words), connecting clearly to the topic
+(e.g. "Close-up of a desktop processor next to a motherboard socket during a compatibility upgrade")."""
 
 
 def sanitize(prompt: str) -> str:
@@ -132,17 +274,30 @@ def sanitize(prompt: str) -> str:
     return p
 
 
-def plan_prompts(llm, *, title, summary, topic, platform, article_type, count, rumor=False) -> list:
-    """[{role, prompt, alt}] - model-planned when possible, template otherwise. Prompts are sanitized."""
-    scene = SCENES.get(platform, SCENES["general"])
+def plan_prompts(llm, *, title, summary, topic, platform, article_type, count, rumor=False,
+                 slug="", unverified_hardware=False) -> list:
+    """[{role, prompt, alt, strict_device}] - light-model planned when available, diverse topic templates otherwise."""
+    topic_key = _pick_topic_key(title, topic, platform)
+    t_scenes = TOPIC_SCENES.get(topic_key, TOPIC_SCENES["general"])
+    hero_theme = _pick_theme(slug or topic, "hero")[1]
+    concept_theme = _pick_theme(slug or topic, "concept")[1]
+    context_theme = _pick_theme(slug or topic, "context")[1]
     plans = []
     if llm is not None:
+        user_prompt = (
+            f"ARTICLE TITLE: {title}\nTOPIC: {topic}\nTOPIC CATEGORY: {topic_key}\nPLATFORM: {platform}\n"
+            f"VISUAL THEME FOR HERO: {hero_theme}\n"
+            f"VISUAL THEME FOR CONCEPT: {concept_theme}\n"
+            f"VISUAL THEME FOR CONTEXT: {context_theme}\n"
+            f"{'UNVERIFIED HARDWARE OR RUMOR: show NO full phone/laptop body or camera array; show silicon chip, brushed metal edge or studio optics only.' if (rumor or unverified_hardware) else ''}\n"
+            f"SUMMARY: {summary[:1200]}\nIMAGES NEEDED: {count} "
+            f"(roles in order: {', '.join(r for r, _ in ROLES[:count])})"
+        )
         try:
-            data = llm.json(PLAN_SYSTEM, f"ARTICLE TITLE: {title}\nTOPIC: {topic}\nPLATFORM: {platform}\n"
-                                         f"{'THIS STORY IS AN UNCONFIRMED RUMOR: show no specific device.' if rumor else ''}\n"
-                                         f"SUMMARY: {summary[:1200]}\nIMAGES NEEDED: {count} "
-                                         f"(roles in order: {', '.join(r for r, _ in ROLES[:count])})",
-                            max_tokens=900, temperature=0.5)
+            try:
+                data = llm.json(PLAN_SYSTEM, user_prompt, max_tokens=900, temperature=0.5, role="light")
+            except TypeError:
+                data = llm.json(PLAN_SYSTEM, user_prompt, max_tokens=900, temperature=0.5)
             for item in data.get("images", [])[:count]:
                 if item.get("prompt") and item.get("role") in {r for r, _ in ROLES}:
                     plans.append({"role": item["role"], "prompt": item["prompt"],
@@ -152,16 +307,160 @@ def plan_prompts(llm, *, title, summary, topic, platform, article_type, count, r
     have = {p["role"] for p in plans}
     for role, tmpl in ROLES[:count]:
         if role not in have:
-            plans.append({"role": role, "prompt": tmpl.format(topic=topic, scene=scene,
-                                                              mood=MOODS.get(article_type, "clear")),
-                          "alt": f"{title}" if role == "hero" else f"Illustration for {topic}"})
+            _, theme_desc = _pick_theme(slug or topic, role)
+            scene_text = (
+                "tight macro studio photograph of an optical glass lens chamfer and gold-plated silicon chip edge (no whole phone or screen)"
+                if (role == "hero" and (rumor or unverified_hardware))
+                else t_scenes["hero"]
+            )
+            plans.append({
+                "role": role,
+                "prompt": tmpl.format(
+                    topic=topic,
+                    scene=scene_text,
+                    concept_scene=t_scenes["concept"],
+                    context_scene=t_scenes["context"],
+                    theme=theme_desc,
+                    mood=MOODS.get(article_type, "clear"),
+                ),
+                "alt": f"{title}" if role == "hero" else f"Illustration for {topic}",
+            })
     order = [r for r, _ in ROLES]
     plans.sort(key=lambda p: order.index(p["role"]))
     for p in plans:
+        theme_name, theme_desc = _pick_theme(slug or topic, p["role"])
         p["prompt"] = sanitize(p["prompt"]) + " " + STYLE
+        p["theme"] = theme_name
+        p["strict_device"] = bool(rumor or unverified_hardware)
         if not p["alt"]:
             p["alt"] = title if p["role"] == "hero" else f"Illustration for {topic}"
     return plans[:count]
+
+
+def _extract_og_image(html_text: str) -> str:
+    for pat in (
+        r'<meta[^>]+property=["\']og:image(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image(?::secure_url)?["\']',
+        r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)["\']',
+    ):
+        m = re.search(pat, html_text, re.I)
+        if m:
+            return html_lib.unescape(m.group(1)).strip()
+    return ""
+
+
+def _download_real_image(url: str, raw_path: str, headers: dict | None = None) -> tuple[bool, int, int]:
+    from PIL import Image
+    try:
+        r = requests.get(url, headers=headers or {}, timeout=25)
+    except requests.RequestException:
+        return False, 0, 0
+    if r.status_code != 200 or len(r.content) < 15_000:
+        return False, 0, 0
+    ctype = (r.headers.get("content-type") or "").lower()
+    if ctype and not ctype.startswith("image/") or "svg" in ctype:
+        return False, 0, 0
+    try:
+        with Image.open(io.BytesIO(r.content)) as im:
+            im = im.convert("RGB")
+            w, h = im.size
+            if w < 850 or h < 450 or (w / max(1, h)) < 1.1:
+                return False, w, h
+            im.save(raw_path, "PNG")
+        return True, w, h
+    except Exception:
+        return False, 0, 0
+
+
+def _official_press_photo(source_urls, raw_path: str) -> tuple[str | None, str]:
+    """Fetch official og:image only from allowlisted vendor newsroom/blog domains."""
+    for u in source_urls or ():
+        host = (urlparse(u).hostname or "").lower()
+        if not any(host == d or host.endswith("." + d) for d in _REAL_IMG_DOMAINS):
+            continue
+        try:
+            r = requests.get(u, headers={"User-Agent": "SystemUpdateBot/2.0"}, timeout=15)
+        except requests.RequestException:
+            continue
+        if r.status_code != 200:
+            continue
+        img_url = _extract_og_image(r.text)
+        if not img_url or not img_url.startswith(("http://", "https://")) or _BAD_PRESS_IMG.search(img_url):
+            continue
+        ok, _, _ = _download_real_image(img_url, raw_path, headers={"User-Agent": "SystemUpdateBot/2.0"})
+        if ok:
+            return raw_path, f"Official announcement visual ({host})"
+    return None, ""
+
+
+def _wiki_tokens_match(product: dict, hay: str) -> bool:
+    low = hay.lower()
+    if not product:
+        return False
+    # Primary family token (e.g. "iphone", "galaxy", "pixel", "rtx", "switch") + all strict model tokens must match
+    for tok in product["model_tokens"]:
+        if not re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", low):
+            return False
+    # Require brand/line stem too
+    stem = product["tokens"][0]
+    if stem in ("apple", "samsung", "google", "microsoft", "nvidia", "amd", "intel") and len(product["tokens"]) > 1:
+        stem = product["tokens"][1]
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(stem)}(?![a-z0-9])", low))
+
+
+def _wikimedia_product_photo(product: dict, raw_path: str) -> tuple[str | None, str]:
+    """Find a verified CC0 / Public Domain / CC-BY landscape photo on Wikimedia Commons."""
+    if not product or product.get("kind") != "hardware":
+        return None, ""
+    try:
+        r = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "format": "json",
+                "generator": "search",
+                "gsrnamespace": "6",
+                "gsrsearch": f'"{product["name"]}"',
+                "gsrlimit": "8",
+                "prop": "imageinfo",
+                "iiprop": "url|size|mime|extmetadata",
+                "iiurlwidth": "1800",
+            },
+            headers=_WIKI_UA,
+            timeout=15,
+        )
+    except requests.RequestException:
+        return None, ""
+    if r.status_code != 200:
+        return None, ""
+    pages = (r.json().get("query") or {}).get("pages") or {}
+    for page in pages.values():
+        infos = page.get("imageinfo") or []
+        if not infos:
+            continue
+        info = infos[0]
+        if info.get("mime") not in ("image/jpeg", "image/png", "image/webp"):
+            continue
+        if (info.get("width") or 0) < 1000 or (info.get("height") or 0) < 500:
+            continue
+        meta = info.get("extmetadata") or {}
+        lic = re.sub(r"<[^>]+>", "", (meta.get("LicenseShortName") or {}).get("value", "")).strip()
+        if not lic or _BLOCKED_WIKI_LICENSE.search(lic) or not _ALLOWED_WIKI_LICENSE.search(lic):
+            continue
+        desc = re.sub(r"<[^>]+>", " ", (meta.get("ImageDescription") or {}).get("value", ""))
+        hay = f"{page.get('title', '')} {desc}"
+        if not _wiki_tokens_match(product, hay):
+            continue
+        dl_url = info.get("thumburl") or info.get("url")
+        if not dl_url:
+            continue
+        ok, _, _ = _download_real_image(dl_url, raw_path, headers=_WIKI_UA)
+        if ok:
+            artist = re.sub(r"<[^>]+>", "", (meta.get("Artist") or {}).get("value", "")).strip()
+            artist = re.sub(r"\s+", " ", artist)[:60]
+            credit = f"Photo: {artist} ({lic}) via Wikimedia Commons" if artist else f"Photo ({lic}) via Wikimedia Commons"
+            return raw_path, credit
+    return None, ""
 
 
 # ---------------------------------------------------------------------------- providers
@@ -848,17 +1147,16 @@ def python_checks(path: str, other_hashes=()) -> list:
     return problems
 
 
-VISION_PROMPT = """You check an image before it is published on a tech news site. The image was made
-for this brief: "{prompt}"
+VISION_PROMPT = """You check an image before it is published on a tech news site.
+{context_block}The image was made for this brief: "{prompt}"
 Look carefully, then return JSON:
 {{"readable_text": true/false,          // any letters, words or numbers you can read, anywhere
   "logo_or_brand": true/false,           // a company logo, brand mark or recognisable product branding
   "watermark": true/false,               // a generator mark, sparkle icon, signature or stamp
-  "invented_product": true/false,        // a device that looks like a specific real product but wrong
-                                         // (e.g. a phone with an impossible camera layout or fake logo)
+  "invented_product": true/false,        // a device that looks like a specific real product but wrong/outdated
+                                         // (e.g. phone with impossible camera layout, dated notch/home button, or fake logo)
   "deformed": true/false,                // extra or melted fingers, warped or half-cut-off/cropped device shapes, broken geometry
-  "off_topic": true/false,               // true ONLY if the main subject is clearly unrelated to the
-                                         // brief; small missing details are fine
+  "off_topic": true/false,               // true if the main subject clearly mismatches the brief OR contradicts the article topic
   "not_a_photo": true/false,             // abstract art, patterns, tiles or shapes instead of a realistic
                                          // photo of real objects
   "problems": ["short description of each problem"]}}
@@ -866,17 +1164,59 @@ The image is always one single photograph: do not report collages, panels, split
 Zoom in on device bezels, the area under a screen, lids, stands and screens: even tiny made-up letters
 there count as readable_text. Keyboards: ordinary single-letter key legends are fine and never count;
 only whole made-up words printed on keys count. A row of app icons (a dock or taskbar) that looks like a specific operating
-system counts as logo_or_brand."""
+system counts as logo_or_brand.{strict_clause}"""
+
+REAL_PHOTO_VISION_PROMPT = """You verify a real photograph/press image for a tech news article.
+ARTICLE TITLE: "{title}"
+TOPIC: "{topic}"
+This comes from a verified official newsroom or Wikimedia Commons source (authentic logos/screens are OK).
+Return JSON:
+{{"watermark": true/false,              // intrusive stock/third-party watermark across the photo
+  "wrong_model_or_era": true/false,      // e.g. shows a clearly older phone/hardware generation (such as an old home-button/notch phone for a modern model) or wrong product entirely
+  "off_topic": true/false,               // unrelated generic graphic, banner, chart screenshot, or completely different subject
+  "deformed": true/false,                // severely cropped, corrupted, or broken image
+  "problems": ["short description"]}}"""
 
 _LAYOUT_CLAIM = re.compile(r"collage|panel|split|composite|stacked|16:9|aspect|single frame|wide frame", re.I)
 
 
-def vision_check(llm, path: str, prompt: str):
+def vision_check(llm, path: str, prompt: str, *, title: str = "", topic: str = "",
+                 source_kind: str = "ai", strict_no_legacy_device: bool = False):
     """List of problems the vision model sees; None if the check could not run."""
     if llm is None or not hasattr(llm, "vision_json"):
         return None
+    if source_kind == "real":
+        try:
+            data = llm.vision_json(
+                REAL_PHOTO_VISION_PROMPT.format(title=(title or "")[:180], topic=(topic or "")[:120]),
+                path,
+            )
+        except Exception as e:
+            log.get().info(f"    Vision check unavailable: {str(e)[:120]}")
+            return None
+        problems = []
+        for key, label in (("watermark", "watermark"),
+                           ("wrong_model_or_era", "wrong model/era for article"),
+                           ("off_topic", "off topic for article"),
+                           ("deformed", "corrupted/cropped image")):
+            if data.get(key) is True:
+                problems.append(label)
+        notes = [str(x) for x in data.get("problems") or [] if not _LAYOUT_CLAIM.search(str(x))]
+        if problems and notes:
+            problems.append("; ".join(notes[:2])[:160])
+        return problems
+
+    context_block = f'ARTICLE TITLE: "{title[:180]}"\nTOPIC: "{topic[:120]}"\n' if title else ""
+    strict_clause = (
+        " STRICT DEVICE ACCURACY: because this article mentions a specific named product/generation, "
+        "set invented_product=true if any outdated wide notch, circular home button, thick bezel, or full recognizable phone body/camera bump appears."
+        if strict_no_legacy_device else ""
+    )
     try:
-        data = llm.vision_json(VISION_PROMPT.format(prompt=prompt[:400]), path)
+        data = llm.vision_json(
+            VISION_PROMPT.format(context_block=context_block, prompt=prompt[:400], strict_clause=strict_clause),
+            path,
+        )
     except Exception as e:
         log.get().info(f"    Vision check unavailable: {str(e)[:120]}")
         return None
@@ -939,8 +1279,8 @@ def _ONLY_KEYS(what: str) -> bool:
 # ---------------------------------------------------------------------------- main entry
 
 def generate_images(cfg, *, title, topic, platform, article_type, slug, count=None, llm=None,
-                    summary="", rumor=False):
-    """Return [{path, role, alt, provider, checks}] for images that passed every check."""
+                    summary="", rumor=False, source_urls=()):
+    """Return [{path, role, alt, provider, checks, credit?}] for images that passed every check."""
     logger = log.get()
     if not cfg.images.get("enabled", True):
         return []
@@ -961,11 +1301,6 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
         logger.info(f"  Images: {why}; made a title card instead")
         return [{"path": path, "role": "hero", "alt": title[:125], "provider": "card", "checks": "python"}]
 
-    if not providers:
-        return card_only("no configured image provider (zimage / cloudflare / qwen / nvidia)")
-    count = max(1, min(3, count or int(cfg.images.get("per_article", 3))))
-    plans = plan_prompts(llm, title=title, summary=summary, topic=topic, platform=platform,
-                         article_type=article_type, count=count, rumor=rumor)
     out_dir = cfg.root / "images"
     out_dir.mkdir(exist_ok=True)
     raw_dir = out_dir / "raw"
@@ -974,9 +1309,66 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
     use_vision = cfg.images.get("vision_check", True)
     attempts = int(cfg.images.get("attempts", 2))
     hero_prov = cfg.images.get("hero_provider", "")
+
+    product = extract_product_focus(title, topic)
     results, hashes = [], []
+    real_hero_done = False
+
+    # Try authentic pressroom / Wikimedia photo first when the story covers a specific named device/OS
+    if product and not rumor and cfg.images.get("real_product_photos", True):
+        candidates = []
+        if source_urls:
+            candidates.append(lambda p: _official_press_photo(source_urls, p) + ("official_press",))
+        if product["kind"] == "hardware":
+            candidates.append(lambda p: _wikimedia_product_photo(product, p) + ("wikimedia",))
+        for fetch_fn in candidates:
+            uid = uuid.uuid4().hex[:6]
+            real_raw = str(raw_dir / f"{slug[:40]}-real-{uid}.png")
+            real_final = str(out_dir / f"{slug[:40]}-hero-{uid}.jpg")
+            r_path, credit, r_prov = fetch_fn(real_raw)
+            if not r_path:
+                continue
+            try:
+                clean_image(r_path, real_final, crop=0.0)
+                probs = python_checks(real_final, hashes)
+                vis = vision_check(llm, real_final, product["name"], title=title, topic=topic, source_kind="real") if (use_vision and not probs) else None
+                probs += vis or []
+                if not probs:
+                    add_badge(real_final, ai=False)
+                    hashes.append(dhash(real_final))
+                    logger.info(f"    Image 'hero' accepted: provider={r_prov} model={product['name']} ({credit})")
+                    results.append({
+                        "path": real_final,
+                        "role": "hero",
+                        "alt": f"{title}"[:125],
+                        "provider": r_prov,
+                        "model": product["name"],
+                        "credit": credit,
+                        "checks": "python+vision" if vis is not None else "python",
+                    })
+                    real_hero_done = True
+                    break
+                logger.info(f"    Real photo ({r_prov}) rejected: {'; '.join(probs)[:180]}")
+                os.remove(real_final)
+            except Exception as e:
+                logger.info(f"    Real photo unusable: {e}")
+
+    if not providers and not results:
+        return card_only("no configured image provider (zimage / cloudflare / qwen / nvidia)")
+
+    count = max(1, min(3, count or int(cfg.images.get("per_article", 3))))
+    unverified_hardware = bool(product and product["kind"] == "hardware" and not real_hero_done)
+    plans = plan_prompts(llm, title=title, summary=summary, topic=topic, platform=platform,
+                         article_type=article_type, count=count, rumor=rumor,
+                         slug=slug, unverified_hardware=unverified_hardware)
+    if real_hero_done:
+        plans = [p for p in plans if p["role"] != "hero"]
+    if not providers:
+        plans = []
+
     for plan in plans:
         prompt = plan["prompt"]
+        strict_guard = bool(plan.get("strict_device") and plan["role"] == "hero")
         for attempt in range(attempts):
             uid = uuid.uuid4().hex[:6]
             raw = str(raw_dir / f"{slug[:40]}-{plan['role']}-{uid}.png")
@@ -1007,7 +1399,13 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
                 logger.info(f"    Image '{plan['role']}' unreadable: {e}")
                 continue
             problems = python_checks(final, hashes)
-            vis = vision_check(llm, final, prompt) if (use_vision and not problems) else None
+            vis = (
+                vision_check(llm, final, prompt, title=title, topic=topic, source_kind="ai", strict_no_legacy_device=strict_guard)
+                if (use_vision and not problems) else None
+            )
+            vision_missing = strict_guard and use_vision and vis is None and not problems
+            if vision_missing:
+                problems.append("strict device accuracy requires vision verification")
             problems += vis or []
             if not problems:
                 add_badge(final)
@@ -1024,16 +1422,18 @@ def generate_images(cfg, *, title, topic, platform, article_type, slug, count=No
                 }
                 model_tag = model_tags.get(used, used)
                 prov_out = "zimage" if used == "zimage_hq" else "cloudflare" if used == "cloudflare_hq" else used
-                logger.info(f"    Image '{plan['role']}' accepted: provider={prov_out} model={model_tag}")
+                logger.info(f"    Image '{plan['role']}' accepted: provider={prov_out} model={model_tag} theme={plan.get('theme', '-')}")
                 results.append({"path": final, "role": plan["role"], "alt": plan["alt"][:125], "provider": prov_out,
                                 "model": model_tag, "checks": "python+vision" if vis is not None else "python"})
                 break
             logger.info(f"    Image '{plan['role']}' rejected (attempt {attempt + 1}): {'; '.join(problems)[:200]}")
-            prompt = plan["prompt"] + STRICT
             try:
                 os.remove(final)
             except OSError:
                 pass
+            if vision_missing:
+                break
+            prompt = plan["prompt"] + STRICT
     breakdown = ", ".join(
         f"{k}:{sum(1 for r in results if r['provider'] == k)}"
         for k in dict.fromkeys(r["provider"] for r in results)

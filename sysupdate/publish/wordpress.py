@@ -185,18 +185,21 @@ class WordPress:
 
     # ------------------------------------------------------------------ media
 
-    def upload_media(self, path: str, alt: str, title: str = "") -> dict:
+    def upload_media(self, path: str, alt: str, title: str = "", caption: str = "") -> dict:
         path = Path(path)
         upload_path, tmp = _resized_copy(path)
         mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                 ".webp": "image/webp"}.get(upload_path.suffix.lower(), "application/octet-stream")
+        form_data = {"title": title or alt, "alt_text": alt}
+        if caption:
+            form_data["caption"] = caption
         try:
             for attempt in (1, 2):
                 try:
                     with open(upload_path, "rb") as fh:
                         media = self._req("POST", "media", timeout=180,
                                           files={"file": (path.name, fh, mime)},
-                                          data={"title": title or alt, "alt_text": alt})
+                                          data=form_data)
                     break
                 except requests.RequestException as exc:
                     if _is_ipv6_unreachable(exc) and not self._force_ipv4:

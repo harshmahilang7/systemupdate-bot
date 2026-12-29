@@ -254,3 +254,73 @@ def test_hd_providers_and_9b_budget(monkeypatch, tmp_path):
     monkeypatch.setattr(images.requests, "post", lambda url, **k: NVResp())
     p3, e3 = images._nvidia(cfg, "Smartphone on wooden desk", str(tmp_path / "nv.png"))
     assert e3 is None and p3 and (tmp_path / "nv.png").exists()
+
+
+def test_product_detection_diversity_and_real_photo_safety(monkeypatch, tmp_path):
+    from PIL import Image
+
+    # Product detection covers all hardware & OS lines, not just iPhone
+    assert images.extract_product_focus("Apple iPhone 18 Pro camera leak", "iphone 18")["model_tokens"] == ["18", "pro"]
+    assert images.extract_product_focus("Samsung Galaxy S26 Ultra review", "galaxy")["model_tokens"] == ["s26", "ultra"]
+    assert images.extract_product_focus("NVIDIA RTX 5090 power draw fix", "rtx 5090")["name"].lower() == "nvidia rtx 5090"
+    assert images.extract_product_focus("Windows 11 Start Menu redesign", "windows")["kind"] == "software"
+
+    # Topic variety: CPU, NVMe storage, security and Windows must not collapse to the same desk laptop
+    cpu_p = images.plan_prompts(None, title="How WinPOPBit fixes CPU boot", summary="", topic="cpu",
+                                platform="windows", article_type="howto", count=3, slug="cpu-fix")
+    ssd_p = images.plan_prompts(None, title="Windows native NVMe SSD upgrade", summary="", topic="nvme ssd",
+                                platform="windows", article_type="news", count=3, slug="nvme-upgrade")
+    assert "processor" in cpu_p[0]["prompt"].lower() and "laptop" not in cpu_p[0]["prompt"].lower()
+    assert "nvme" in ssd_p[0]["prompt"].lower() or "solid-state drive" in ssd_p[0]["prompt"].lower()
+    assert {p["theme"] for p in cpu_p} != {cpu_p[0]["theme"]} or len(cpu_p) == 1
+
+    # Light-model role is used in plan_prompts when LLM is supplied
+    seen_roles = []
+
+    class FakeLLM:
+        def json(self, sys_p, usr_p, **kw):
+            seen_roles.append(kw.get("role"))
+            return {"images": [{"role": "hero", "prompt": "Processor macro on bench", "alt": "CPU macro"}]}
+        def vision_json(self, prompt, path):
+            if "zoomed-in crop" in prompt:
+                return {"letters": False}
+            if "REAL PHOTOGRAPH" in prompt.upper() or "real photograph/press" in prompt:
+                return {"watermark": False, "wrong_model_or_era": False, "off_topic": False, "deformed": False}
+            return {"wrong_model_or_era": False, "off_topic": False, "not_a_photo": False}
+
+    planned = images.plan_prompts(FakeLLM(), title="CPU update", summary="Summary", topic="cpu",
+                                  platform="windows", article_type="news", count=1, slug="cpu-update")
+    assert seen_roles == ["light"] and "processor" in planned[0]["prompt"].lower()
+
+    # Wikimedia token guard rejects iPhone 12 when article asks for iPhone 18
+    p18 = images.extract_product_focus("iPhone 18 battery rumors", "iphone 18")
+    assert not images._wiki_tokens_match(p18, "File:Apple iPhone 12 Blue.jpg")
+    assert images._wiki_tokens_match(p18, "File:Apple iPhone 18 titanium front.jpg")
+
+    # Official/Wikimedia real photo path succeeds and skips AI guessing for hero
+    real_img = tmp_path / "press.png"
+    _noise_image(real_img, 11)
+    monkeypatch.setattr(images, "_official_press_photo",
+                        lambda urls, out: (str(real_img), "Official image (apple.com)"))
+    monkeypatch.setattr(images, "available_providers", lambda cfg: [])
+    cfg = SimpleNamespace(images={"enabled": True, "vision_check": True, "real_product_photos": True,
+                                  "card_fallback": True}, root=tmp_path)
+    out = images.generate_images(cfg, title="iPhone 16 Pro camera update", topic="iphone 16 pro",
+                                 platform="apple", article_type="news", slug="iphone-16",
+                                 count=1, llm=FakeLLM(), source_urls=["https://www.apple.com/newsroom/2026/test"])
+    assert len(out) == 1 and out[0]["provider"] == "official_press" and "apple.com" in out[0]["credit"]
+
+    # Unverified named hardware falls back safely to card if Vision is unavailable (never publishes unchecked AI phone)
+    monkeypatch.setattr(images, "_official_press_photo", lambda urls, out: (None, ""))
+    monkeypatch.setattr(images, "_wikimedia_product_photo", lambda prod, out: (None, ""))
+    monkeypatch.setattr(images, "available_providers", lambda cfg: ["zimage"])
+    monkeypatch.setitem(images.PROVIDERS, "zimage", lambda c, p, r: (str(real_img), None))
+
+    class BrokenVisionLLM(FakeLLM):
+        def vision_json(self, prompt, path):
+            raise RuntimeError("vision down")
+
+    out_safe = images.generate_images(cfg, title="iPhone 18 Ultra leak", topic="iphone 18",
+                                      platform="apple", article_type="news", slug="iphone-18-safe",
+                                      count=1, llm=BrokenVisionLLM())
+    assert len(out_safe) == 1 and out_safe[0]["provider"] == "card"
